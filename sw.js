@@ -1,9 +1,9 @@
 // Service Worker: macht die App offline nutzbar.
 // Erst im Netz nachsehen (damit Updates ankommen), sonst aus dem Zwischenspeicher.
-const CACHE = 'kleiderschrank-v3';
+const CACHE = 'kleiderschrank-v4';
 const FILES = [
   './', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'vendor/bgr.js',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'vendor/bgr.js', 'bg/tl.svg', 'bg/tr.svg', 'bg/bl.svg', 'bg/br.svg',
 ];
 
 self.addEventListener('install', (e) => {

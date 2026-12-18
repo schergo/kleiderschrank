@@ -689,6 +689,17 @@ function drawPiece(ctx, img, cut, bx, by, bw, bh, alignBottom) {
   ctx.restore();
 }
 
+let plantsPromise = null;
+function plantImages() {
+  if (!plantsPromise) {
+    plantsPromise = Promise.all(['tl', 'tr', 'bl', 'br'].map((k) => {
+      const img = new Image(); img.src = 'bg/' + k + '.svg';
+      return img.decode().then(() => [k, img]);
+    })).then(Object.fromEntries).catch((e) => { plantsPromise = null; throw e; });
+  }
+  return plantsPromise;
+}
+
 // Baut aus den gewählten Teilen ein Bild: Oberteile oben, Hose darunter, Schuhe unten – leicht überlappend
 async function composeOutfit(pick, opts) {
   const W = (opts && opts.width) || 1080, H = Math.round(W * 1.25);
@@ -698,15 +709,23 @@ async function composeOutfit(pick, opts) {
 
   // Hintergrund: Schwarz mit grünem Leuchten
   let g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#08140f'); g.addColorStop(1, '#020403');
+  g.addColorStop(0, '#07110d'); g.addColorStop(1, '#030605');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   const glow = (x, y, r, a) => {
     const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, 'rgba(22,140,95,' + a + ')'); rg.addColorStop(1, 'rgba(22,140,95,0)');
+    rg.addColorStop(0, 'rgba(44,110,80,' + a + ')'); rg.addColorStop(1, 'rgba(44,110,80,0)');
     ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
   };
-  glow(W * 0.15, H * 0.05, W * 0.9, 0.45);
-  glow(W * 0.95, H * 0.75, W * 0.8, 0.28);
+  glow(W * 0.15, H * 0.05, W * 0.9, 0.3);
+  glow(W * 0.95, H * 0.75, W * 0.8, 0.2);
+  try {
+    const pw = W * 0.62;
+    const pl = await plantImages();
+    ctx.drawImage(pl.tl, -pw * 0.12, -pw * 0.08, pw, pw);
+    ctx.drawImage(pl.tr, W - pw * 0.88, -pw * 0.06, pw, pw);
+    ctx.drawImage(pl.bl, -pw * 0.14, H - pw * 0.9, pw, pw);
+    ctx.drawImage(pl.br, W - pw * 0.86, H - pw * 0.88, pw, pw);
+  } catch (e) { /* ohne Pflanzen weiter */ }
 
   const items = {};
   for (const id of Object.keys(pick)) {
@@ -744,7 +763,7 @@ async function composeOutfit(pick, opts) {
   }
 
   // Beschriftung
-  ctx.fillStyle = '#3ee0a1';
+  ctx.fillStyle = '#4cc794';
   ctx.font = '700 ' + Math.round(26 * s) + 'px -apple-system, "SF Pro Text", Inter, sans-serif';
   ctx.fillText('OUTFIT', 60 * s, 72 * s);
   if (opts && opts.name) {
