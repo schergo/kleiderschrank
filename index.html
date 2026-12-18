@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e0f13">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Kleiderschrank">
+  <title>Kleiderschrank</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <h1 id="title">Outfit</h1>
+    <span class="top-sub" id="topSub"></span>
+  </header>
+
+  <main>
+    <!-- Outfit-Ansicht -->
+    <section id="view-outfit" class="view is-active">
+      <div id="rows" class="rows"></div>
+      <div id="outfitEmpty" class="empty" hidden>
+        <div class="empty-emoji">👕</div>
+        <p>Dein Schrank ist noch leer.</p>
+        <button class="btn primary" data-action="add">Erstes Teil hinzufügen</button>
+      </div>
+      <div class="outfit-bar">
+        <button class="btn ghost" id="randomBtn"><span class="big">🎲</span> Zufall</button>
+        <button class="btn primary" id="saveOutfitBtn"><span class="big">♡</span> Speichern</button>
+      </div>
+    </section>
+
+    <!-- Schrank -->
+    <section id="view-closet" class="view">
+      <div class="chips scroll" id="closetFilter"></div>
+      <div class="grid" id="closetGrid"></div>
+      <div id="closetEmpty" class="empty" hidden>
+        <div class="empty-emoji">🧺</div>
+        <p>Hier ist noch nichts.</p>
+        <button class="btn primary" data-action="add">Teil hinzufügen</button>
+      </div>
+    </section>
+
+    <!-- Gespeicherte Outfits -->
+    <section id="view-saved" class="view">
+      <div class="saved-list" id="savedList"></div>
+      <div id="savedEmpty" class="empty" hidden>
+        <div class="empty-emoji">♡</div>
+        <p>Noch keine Outfits gespeichert.<br>Stell eins zusammen und tippe auf „Speichern“.</p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab is-active" data-view="outfit"><span class="tab-ico">👔</span><span>Outfit</span></button>
+    <button class="tab" data-view="closet"><span class="tab-ico">🧺</span><span>Schrank</span></button>
+    <button class="tab add" data-action="add" aria-label="Teil hinzufügen"><span>＋</span></button>
+    <button class="tab" data-view="saved"><span class="tab-ico">♡</span><span>Outfits</span></button>
+    <button class="tab" id="tabMenu"><span class="tab-ico">⚙︎</span><span>Mehr</span></button>
+  </nav>
+
+  <!-- Teil hinzufügen / bearbeiten -->
+  <div class="sheet" id="itemSheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <form class="sheet-panel" id="itemForm" autocomplete="off">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2 id="itemSheetTitle">Neues Teil</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </div>
+
+      <label class="photo-pick" id="photoPick">
+        <img id="photoPreview" alt="" hidden>
+        <span class="photo-hint" id="photoHint"><span class="big">📷</span><br>Foto aufnehmen oder auswählen</span>
+        <input type="file" id="photoInput" accept="image/*">
+      </label>
+
+      <div class="field">
+        <div class="label">Kategorie</div>
+        <div class="chips wrap" id="catChips"></div>
+      </div>
+      <div class="field">
+        <label class="label" for="nameInput">Name <span class="opt">(optional)</span></label>
+        <input class="input" id="nameInput" maxlength="40" placeholder="z. B. Lieblingshoodie">
+      </div>
+      <div class="field">
+        <div class="label">Farbe <span class="opt">(optional)</span></div>
+        <div class="colors" id="colorChips"></div>
+      </div>
+
+      <div class="sheet-actions">
+        <button type="button" class="btn danger" id="deleteItemBtn" hidden>Löschen</button>
+        <button type="submit" class="btn primary grow" id="saveItemBtn">Speichern</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Outfit speichern -->
+  <div class="sheet" id="outfitSheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <form class="sheet-panel" id="outfitForm" autocomplete="off">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2>Outfit speichern</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </div>
+      <div class="mini-collage" id="outfitPreview"></div>
+      <div class="field">
+        <label class="label" for="outfitName">Name <span class="opt">(optional)</span></label>
+        <input class="input" id="outfitName" maxlength="40" placeholder="z. B. Schule Montag">
+      </div>
+      <div class="sheet-actions">
+        <button type="submit" class="btn primary grow">Speichern</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Menü -->
+  <div class="sheet" id="menuSheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2>Mehr</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </div>
+      <p class="muted" id="storageInfo">…</p>
+      <button class="btn ghost full" id="exportBtn">⬇︎ Sicherung herunterladen</button>
+      <label class="btn ghost full">⬆︎ Sicherung wiederherstellen
+        <input type="file" id="importInput" accept=".json,application/json" hidden>
+      </label>
+      <p class="muted small">Alle Fotos bleiben nur auf diesem Gerät. Mit der Sicherung kannst du sie auf ein anderes Gerät mitnehmen.</p>
+    </div>
+  </div>
+
+  <!-- Bestätigung -->
+  <div class="sheet" id="confirmSheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <h2 id="confirmText">Sicher?</h2>
+      <div class="sheet-actions">
+        <button class="btn ghost grow" data-close>Abbrechen</button>
+        <button class="btn danger grow" id="confirmOk">Löschen</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
