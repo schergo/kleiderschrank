@@ -1,9 +1,9 @@
 // Service Worker: macht die App offline nutzbar.
 // Erst im Netz nachsehen (damit Updates ankommen), sonst aus dem Zwischenspeicher.
-const CACHE = 'kleiderschrank-v2';
+const CACHE = 'kleiderschrank-v3';
 const FILES = [
   './', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'vendor/bgr.js',
 ];
 
 self.addEventListener('install', (e) => {
@@ -13,7 +13,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && !k.endsWith('-ki')).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -21,6 +21,17 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  const path = new URL(req.url).pathname;
+  // KI-Dateien ändern sich nie: einmal laden, dann immer aus dem Speicher
+  if (path.includes('/bgr-data/') || path.includes('/vendor/')) {
+    e.respondWith(
+      caches.open('kleiderschrank-ki').then((c) => c.match(req).then((hit) => hit || fetch(req).then((res) => {
+        if (res.ok) c.put(req, res.clone());
+        return res;
+      })))
+    );
+    return;
+  }
   e.respondWith(
     fetch(req)
       .then((res) => {

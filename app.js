@@ -171,7 +171,7 @@ function renderRows() {
     }
     for (const item of list) {
       const s = document.createElement('div');
-      s.className = 'slide';
+      s.className = 'slide' + (item.cutout ? ' is-cut' : '');
       s.dataset.id = item.id;
       const img = document.createElement('img');
       img.src = imgUrl(item); img.alt = itemLabel(item); img.decoding = 'async';
@@ -283,7 +283,7 @@ function renderCloset() {
   $('#closetEmpty').hidden = list.length > 0;
   for (const item of list) {
     const t = document.createElement('button');
-    t.className = 'tile';
+    t.className = 'tile' + (item.cutout ? ' is-cut' : '');
     const img = document.createElement('img'); img.src = imgUrl(item); img.alt = ''; img.loading = 'lazy';
     t.appendChild(img);
     const info = document.createElement('div'); info.className = 'tile-info';
@@ -310,9 +310,11 @@ function renderSaved() {
     const card = document.createElement('div');
     card.className = 'saved-card';
     const col = document.createElement('button');
-    col.className = 'collage n' + Math.min(4, Math.max(1, items.length));
+    col.className = 'saved-look';
     col.setAttribute('aria-label', 'Outfit anziehen');
-    items.slice(0, 4).forEach((it) => { const img = document.createElement('img'); img.src = imgUrl(it); img.alt = ''; col.appendChild(img); });
+    const look = document.createElement('img'); look.alt = '';
+    col.appendChild(look);
+    savedLook(o).then((url) => { if (url) look.src = url; });
     col.addEventListener('click', () => loadOutfit(o));
     card.appendChild(col);
     const meta = document.createElement('div'); meta.className = 'saved-meta';
@@ -332,6 +334,24 @@ function renderSaved() {
     card.appendChild(meta);
     box.appendChild(card);
   }
+}
+
+// Outfit-Bilder für die Übersicht (zwischengespeichert)
+const lookCache = new Map();
+async function savedLook(o) {
+  const key = Object.values(o.items).map((id) => {
+    const it = state.items.find((i) => i.id === id);
+    return it ? id + ':' + (it.updated || 0) : '-';
+  }).join('|');
+  const c = lookCache.get(o.id);
+  if (c && c.key === key) return c.url;
+  try {
+    const canvas = await composeOutfit(o.items, { width: 480 });
+    const url = URL.createObjectURL(await canvasBlob(canvas, 'image/jpeg', 0.85));
+    if (c) URL.revokeObjectURL(c.url);
+    lookCache.set(o.id, { key, url });
+    return url;
+  } catch (e) { console.error(e); return ''; }
 }
 
 function loadOutfit(o) {
@@ -371,31 +391,94 @@ $('#confirmOk').addEventListener('click', async () => {
 
 /* ---------- Teil hinzufügen / bearbeiten ---------- */
 let lastCat = localStorage.getItem('lastCat') || '';
-let draftUrl = '';
+let previewUrl = '';
+let cutJob = 0; // zählt Freistell-Aufträge, damit alte Ergebnisse ignoriert werden
+
+function wantsCut() { return localStorage.getItem('autoCut') !== 'nein'; }
 
 function openItemSheet(item, presetCat) {
   state.editing = item || null;
   state.draft = {
-    blob: null,
+    orig: item ? (item.orig || item.blob) : null,   // Original-Foto (JPEG)
+    cut: item ? item.cut || null : null,             // freigestelltes Bild (PNG)
+    useCut: item ? !!item.cutout : wantsCut(),
+    changed: false,
+    busy: false,
     cat: item ? item.cat : (presetCat || (state.view === 'closet' && state.filter !== 'alle' ? state.filter : lastCat)),
     color: item ? item.color || '' : '',
   };
+  cutJob++;
   $('#itemSheetTitle').textContent = item ? 'Teil bearbeiten' : 'Neues Teil';
   $('#nameInput').value = item ? item.name || '' : '';
   $('#deleteItemBtn').hidden = !item;
   $('#photoInput').value = '';
-  setPreview(item ? imgUrl(item) : '');
+  $('#cutToggle').checked = state.draft.useCut;
+  showDraftPhoto();
+  setCutStatus('');
   renderCatChips(); renderColorChips();
   openSheet('#itemSheet');
 }
 
-function setPreview(src) {
+function showDraftPhoto() {
+  const d = state.draft;
+  const blob = d.useCut && d.cut ? d.cut : d.orig;
+  if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ''; }
+  if (blob) previewUrl = URL.createObjectURL(blob);
+  setPreview(previewUrl, d.useCut && !!d.cut);
+  $('#cutRow').hidden = !d.orig;
+}
+
+function setPreview(src, isCut) {
   const img = $('#photoPreview');
   img.hidden = !src;
   if (src) img.src = src; else img.removeAttribute('src');
   $('#photoHint').hidden = !!src;
   $('#photoPick').classList.toggle('has-photo', !!src);
+  $('#photoPick').classList.toggle('is-cut', !!isCut);
 }
+
+function setCutStatus(text, busy) {
+  $('#cutStatus').textContent = text || 'Lässt das Teil alleine dastehen';
+  $('#cutRow').classList.toggle('is-busy', !!busy);
+  $('#saveItemBtn').disabled = !!busy;
+  $('#saveItemBtn').textContent = busy ? 'Einen Moment …' : 'Speichern';
+}
+
+// Startet das Freistellen für das aktuelle Foto (falls gewünscht und noch nicht gemacht)
+async function runCut() {
+  const d = state.draft;
+  if (!d.useCut || d.cut || !d.orig || d.busy) { showDraftPhoto(); return; }
+  const job = ++cutJob;
+  d.busy = true;
+  setCutStatus(localStorage.getItem('bgrLoaded') ? 'Hintergrund wird entfernt …' : 'KI wird geladen (nur beim 1. Mal, ca. 55 MB) …', true);
+  $('#photoPick').classList.add('is-working');
+  try {
+    const cut = await cutOut(d.orig, (stage, pct) => {
+      if (job !== cutJob) return;
+      if (stage === 'load') setCutStatus('KI wird geladen … ' + pct + ' %', true);
+      else setCutStatus('Hintergrund wird entfernt …', true);
+    });
+    localStorage.setItem('bgrLoaded', '1');
+    if (job !== cutJob) return;
+    d.cut = cut; d.changed = true;
+    setCutStatus('Fertig – Hintergrund entfernt ✓');
+  } catch (err) {
+    console.error(err);
+    if (job !== cutJob) return;
+    d.useCut = false; $('#cutToggle').checked = false;
+    setCutStatus('Hat nicht geklappt – Original wird benutzt');
+  } finally {
+    if (job === cutJob) { d.busy = false; $('#photoPick').classList.remove('is-working'); $('#saveItemBtn').disabled = false; $('#saveItemBtn').textContent = 'Speichern'; }
+    if (job === cutJob) showDraftPhoto();
+  }
+}
+
+$('#cutToggle').addEventListener('change', (e) => {
+  const d = state.draft;
+  d.useCut = e.target.checked; d.changed = true;
+  localStorage.setItem('autoCut', d.useCut ? 'ja' : 'nein');
+  if (d.useCut) runCut(); else { cutJob++; d.busy = false; $('#photoPick').classList.remove('is-working'); setCutStatus(''); showDraftPhoto(); }
+});
 
 function renderCatChips() {
   const box = $('#catChips');
@@ -430,41 +513,94 @@ function renderColorChips() {
   }
 }
 
+function loadImage(blob) {
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.src = url;
+  return img.decode().then(() => { img._url = url; return img; }, (e) => { URL.revokeObjectURL(url); throw e; });
+}
+function freeImage(img) { if (img && img._url) URL.revokeObjectURL(img._url); }
+function canvasBlob(canvas, type, q) {
+  return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('Bild konnte nicht erstellt werden'))), type, q));
+}
+
 // Foto verkleinern: längste Seite höchstens MAX_SIDE Pixel, als JPEG speichern
 async function shrinkPhoto(file) {
-  const src = URL.createObjectURL(file);
+  const img = await loadImage(file);
   try {
-    const img = new Image();
-    img.src = src;
-    await img.decode();
     const w0 = img.naturalWidth, h0 = img.naturalHeight;
     const f = Math.min(1, MAX_SIDE / Math.max(w0, h0));
     const w = Math.round(w0 * f), h = Math.round(h0 * f);
     const canvas = document.createElement('canvas');
     canvas.width = w; canvas.height = h;
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#1e2128';             // durchsichtige PNGs bekommen den Kartenhintergrund
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, w, h);
-    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', JPEG_QUALITY));
-    if (!blob) throw new Error('Bild konnte nicht umgewandelt werden');
-    return blob;
+    return await canvasBlob(canvas, 'image/jpeg', JPEG_QUALITY);
   } finally {
-    URL.revokeObjectURL(src);
+    freeImage(img);
+  }
+}
+
+/* ---------- Hintergrund entfernen (KI läuft direkt auf dem Handy) ---------- */
+let bgrModule = null;
+async function cutOut(blob, onProgress) {
+  if (!bgrModule) bgrModule = await import('./vendor/bgr.js');
+  const out = await bgrModule.removeBackground(blob, {
+    publicPath: new URL('bgr-data/', location.href).href,
+    model: 'small',
+    output: { format: 'image/png' },
+    progress: (key, cur, total) => {
+      if (key.startsWith('fetch:') && total) onProgress('load', Math.round((cur / total) * 100));
+      else if (key.startsWith('compute')) onProgress('compute', 0);
+    },
+  });
+  return trimAlpha(out);
+}
+
+// Durchsichtigen Rand abschneiden, damit das Teil das Bild ausfüllt
+async function trimAlpha(blob) {
+  const img = await loadImage(blob);
+  try {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    const data = ctx.getImageData(0, 0, W, H).data;
+    let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (let y = 0; y < H; y += 2) {
+      for (let x = 0; x < W; x += 2) {
+        if (data[(y * W + x) * 4 + 3] > 40) {
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+      }
+    }
+    if (x1 < 0) throw new Error('Nichts gefunden');
+    const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.04);
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+    x1 = Math.min(W - 1, x1 + pad); y1 = Math.min(H - 1, y1 + pad);
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+    const out = document.createElement('canvas'); out.width = cw; out.height = ch;
+    out.getContext('2d').drawImage(c, x0, y0, cw, ch, 0, 0, cw, ch);
+    return await canvasBlob(out, 'image/png');
+  } finally {
+    freeImage(img);
   }
 }
 
 $('#photoInput').addEventListener('change', async (e) => {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
+  const d = state.draft;
   $('#photoHint').innerHTML = '<span class="spinner"></span><br>Foto wird vorbereitet …';
   try {
-    const blob = await shrinkPhoto(file);
-    state.draft.blob = blob;
-    if (draftUrl) URL.revokeObjectURL(draftUrl);
-    draftUrl = URL.createObjectURL(blob);
-    setPreview(draftUrl);
+    d.orig = await shrinkPhoto(file);
+    d.cut = null; d.changed = true; d.busy = false;
+    cutJob++;
+    showDraftPhoto();
+    runCut();
   } catch (err) {
     console.error(err);
     toast('Dieses Foto konnte nicht gelesen werden.');
@@ -477,14 +613,18 @@ $('#itemForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const d = state.draft;
   const editing = state.editing;
-  if (!editing && !d.blob) { toast('Bitte zuerst ein Foto auswählen.'); return; }
+  if (d.busy) return;
+  if (!d.orig) { toast('Bitte zuerst ein Foto auswählen.'); return; }
   if (!d.cat) { toast('Bitte eine Kategorie wählen.'); return; }
   const now = Date.now();
   const item = editing ? Object.assign({}, editing) : { id: uid(), created: now };
   item.cat = d.cat;
   item.name = $('#nameInput').value.trim();
   item.color = d.color;
-  if (d.blob) item.blob = d.blob;
+  item.orig = d.orig;
+  item.cut = d.cut || null;
+  item.cutout = !!(d.useCut && d.cut);
+  item.blob = item.cutout ? item.cut : item.orig;
   item.updated = now;
   try {
     await DB.put('items', item);
@@ -519,19 +659,155 @@ $('#deleteItemBtn').addEventListener('click', () => {
   });
 });
 
-/* ---------- Outfit speichern ---------- */
-$('#saveOutfitBtn').addEventListener('click', () => {
+/* ---------- Outfit als ein Bild ---------- */
+const TOPS = ['jacke', 'pullover', 'tshirt'];
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+// Zeichnet ein Teil passend in eine Box (zentriert), freigestellte Teile mit Schatten
+function drawPiece(ctx, img, cut, bx, by, bw, bh, alignBottom) {
+  if (!cut) { bx += bw * 0.1; by += bh * 0.1; bw *= 0.8; bh *= 0.8; } // Fotos mit Hintergrund etwas kleiner
+  const f = Math.min(bw / img.naturalWidth, bh / img.naturalHeight);
+  const w = img.naturalWidth * f, h = img.naturalHeight * f;
+  const x = bx + (bw - w) / 2;
+  const y = alignBottom ? by + bh - h : by + (bh - h) / 2;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 16;
+  if (cut) {
+    ctx.drawImage(img, x, y, w, h);
+  } else {
+    roundRect(ctx, x, y, w, h, 34);
+    ctx.fillStyle = '#0b1511'; ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.clip();
+    ctx.drawImage(img, x, y, w, h);
+  }
+  ctx.restore();
+}
+
+// Baut aus den gewählten Teilen ein Bild: Oberteile oben, Hose darunter, Schuhe unten – leicht überlappend
+async function composeOutfit(pick, opts) {
+  const W = (opts && opts.width) || 1080, H = Math.round(W * 1.25);
+  const s = W / 1080;
+  const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  // Hintergrund: Schwarz mit grünem Leuchten
+  let g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#08140f'); g.addColorStop(1, '#020403');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const glow = (x, y, r, a) => {
+    const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, 'rgba(22,140,95,' + a + ')'); rg.addColorStop(1, 'rgba(22,140,95,0)');
+    ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+  };
+  glow(W * 0.15, H * 0.05, W * 0.9, 0.45);
+  glow(W * 0.95, H * 0.75, W * 0.8, 0.28);
+
+  const items = {};
+  for (const id of Object.keys(pick)) {
+    const it = state.items.find((i) => i.id === pick[id]);
+    if (it) items[id] = it;
+  }
+  const tops = TOPS.filter((c) => items[c]);
+  const sections = [];
+  if (tops.length) sections.push({ kind: 'tops', w: 1.0 });
+  if (items.hose) sections.push({ kind: 'hose', w: 1.0 });
+  if (items.schuhe) sections.push({ kind: 'schuhe', w: 0.42 });
+
+  const top = 120 * s, bottom = 60 * s, ov = sections.length > 1 ? 0.14 : 0;
+  const total = sections.reduce((a, b) => a + b.w, 0) - ov * (sections.length - 1);
+  const unit = (H - top - bottom) / Math.max(total, 0.5);
+  let y = top;
+  for (const sec of sections) { sec.y = y; sec.h = sec.w * unit; y += (sec.w - ov) * unit; }
+
+  const imgs = {};
+  try {
+    for (const c of Object.keys(items)) imgs[c] = await loadImage(items[c].blob);
+    const sec = (k) => sections.find((x) => x.kind === k);
+    // Reihenfolge: Hose, Schuhe, dann Oberteile darüber
+    if (items.hose) { const q = sec('hose'); drawPiece(ctx, imgs.hose, items.hose.cutout, W * 0.2, q.y, W * 0.6, q.h, false); }
+    if (items.schuhe) { const q = sec('schuhe'); drawPiece(ctx, imgs.schuhe, items.schuhe.cutout, W * 0.22, q.y, W * 0.56, q.h, true); }
+    if (tops.length) {
+      const q = sec('tops');
+      const n = tops.length;
+      const bw = W * (n === 1 ? 0.72 : n === 2 ? 0.6 : 0.52);
+      const centers = n === 1 ? [0.5] : n === 2 ? [0.4, 0.6] : [0.33, 0.5, 0.67];
+      tops.forEach((c, i) => drawPiece(ctx, imgs[c], items[c].cutout, W * centers[i] - bw / 2, q.y, bw, q.h, false));
+    }
+  } finally {
+    Object.values(imgs).forEach(freeImage);
+  }
+
+  // Beschriftung
+  ctx.fillStyle = '#3ee0a1';
+  ctx.font = '700 ' + Math.round(26 * s) + 'px -apple-system, "SF Pro Text", Inter, sans-serif';
+  ctx.fillText('OUTFIT', 60 * s, 72 * s);
+  if (opts && opts.name) {
+    ctx.fillStyle = '#eef5f1';
+    ctx.font = '800 ' + Math.round(40 * s) + 'px -apple-system, "SF Pro Display", Inter, sans-serif';
+    ctx.fillText(opts.name, 60 * s + ctx.measureText('OUTFIT').width + 150 * s, 74 * s);
+  }
+  return canvas;
+}
+
+let lookBlob = null, lookUrl = '';
+async function showLook(pick, name) {
+  $('#lookImg').hidden = true;
+  $('#lookLoading').hidden = false;
+  openSheet('#lookSheet');
+  try {
+    const canvas = await composeOutfit(pick, { name });
+    lookBlob = await canvasBlob(canvas, 'image/jpeg', 0.92);
+    if (lookUrl) URL.revokeObjectURL(lookUrl);
+    lookUrl = URL.createObjectURL(lookBlob);
+    $('#lookImg').src = lookUrl;
+    $('#lookImg').hidden = false;
+  } catch (err) {
+    console.error(err);
+    toast('Bild konnte nicht erstellt werden.');
+  } finally {
+    $('#lookLoading').hidden = true;
+  }
+}
+
+$('#lookBtn').addEventListener('click', () => {
   const pick = currentOutfit();
-  const ids = Object.values(pick);
-  if (!ids.length) { toast('Schalte mindestens eine Reihe mit Kleidung an.'); return; }
+  if (!Object.keys(pick).length) { toast('Schalte mindestens eine Reihe mit Kleidung an.'); return; }
+  showLook(pick);
+});
+
+$('#lookShare').addEventListener('click', async () => {
+  if (!lookBlob) return;
+  const file = new File([lookBlob], 'outfit.jpg', { type: 'image/jpeg' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Mein Outfit' }); } catch (e) { /* abgebrochen */ }
+  } else {
+    const a = document.createElement('a');
+    a.href = lookUrl; a.download = 'outfit.jpg';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+});
+
+/* ---------- Outfit speichern ---------- */
+$('#saveOutfitBtn').addEventListener('click', async () => {
+  const pick = currentOutfit();
+  if (!Object.keys(pick).length) { toast('Schalte mindestens eine Reihe mit Kleidung an.'); return; }
   const prev = $('#outfitPreview');
   prev.textContent = '';
-  ids.forEach((id) => {
-    const it = state.items.find((i) => i.id === id);
-    const img = document.createElement('img'); img.src = imgUrl(it); img.alt = ''; prev.appendChild(img);
-  });
   $('#outfitName').value = '';
   openSheet('#outfitSheet');
+  try {
+    const canvas = await composeOutfit(pick, { width: 540 });
+    const img = document.createElement('img');
+    img.src = URL.createObjectURL(await canvasBlob(canvas, 'image/jpeg', 0.88));
+    img.alt = 'Vorschau';
+    prev.appendChild(img);
+  } catch (err) { console.error(err); }
 });
 
 $('#outfitForm').addEventListener('submit', async (e) => {
@@ -570,15 +846,19 @@ function blobToDataUrl(blob) {
   });
 }
 
+const BLOB_KEYS = ['blob', 'orig', 'cut'];
+
 $('#exportBtn').addEventListener('click', async () => {
   const items = [];
   for (const it of state.items) {
     const copy = Object.assign({}, it);
-    copy.image = await blobToDataUrl(it.blob);
-    delete copy.blob;
+    for (const k of BLOB_KEYS) {
+      delete copy[k];
+      if (it[k] instanceof Blob) copy[k + 'Data'] = await blobToDataUrl(it[k]);
+    }
     items.push(copy);
   }
-  const data = JSON.stringify({ app: 'kleiderschrank', version: 1, exported: Date.now(), items, outfits: state.outfits });
+  const data = JSON.stringify({ app: 'kleiderschrank', version: 2, exported: Date.now(), items, outfits: state.outfits });
   const blob = new Blob([data], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -596,10 +876,15 @@ $('#importInput').addEventListener('change', async (e) => {
     if (data.app !== 'kleiderschrank' || !Array.isArray(data.items)) throw new Error('Keine Sicherung');
     let n = 0;
     for (const it of data.items) {
-      if (!it.id || !it.cat || !it.image || !catById(it.cat)) continue;
-      const blob = await (await fetch(it.image)).blob();
-      const item = Object.assign({}, it, { blob });
+      if (!it.id || !it.cat || !catById(it.cat)) continue;
+      const item = Object.assign({}, it);
+      if (item.image && !item.blobData) item.blobData = item.image; // alte Sicherungen
       delete item.image;
+      for (const k of BLOB_KEYS) {
+        if (item[k + 'Data']) item[k] = await (await fetch(item[k + 'Data'])).blob();
+        delete item[k + 'Data'];
+      }
+      if (!item.blob) continue;
       await DB.put('items', item);
       n++;
     }

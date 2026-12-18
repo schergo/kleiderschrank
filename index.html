@@ -33,6 +33,7 @@
       </div>
       <div class="outfit-bar">
         <button class="btn ghost" id="randomBtn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h4v4"/><path d="M4 20 20 4"/><path d="M20 16v4h-4"/><path d="M15 15l5 5"/><path d="M4 4l5 5"/></svg> Zufall</button>
+        <button class="btn ghost square" id="lookBtn" aria-label="Als Bild anzeigen"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9.5" cy="9.5" r="1.6"/><path d="m20 15-4.5-4.5L6 20"/></svg></button>
         <button class="btn primary" id="saveOutfitBtn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg> Speichern</button>
       </div>
     </section>
@@ -82,6 +83,12 @@
         <input type="file" id="photoInput" accept="image/*">
       </label>
 
+      <label class="cut-row" id="cutRow" hidden>
+        <span class="cut-text"><b>Hintergrund entfernen</b><small id="cutStatus">Lässt das Teil alleine dastehen</small></span>
+        <input type="checkbox" id="cutToggle" class="switch-input">
+        <span class="switch" aria-hidden="true"></span>
+      </label>
+
       <div class="field">
         <div class="label">Kategorie</div>
         <div class="chips wrap" id="catChips"></div>
@@ -120,6 +127,26 @@
         <button type="submit" class="btn primary grow">Speichern</button>
       </div>
     </form>
+  </div>
+
+  <!-- Outfit als Bild -->
+  <div class="sheet" id="lookSheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2>Dein Outfit</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </div>
+      <div class="look-box">
+        <div class="look-loading" id="lookLoading"><span class="spinner"></span><br>Bild wird erstellt …</div>
+        <img id="lookImg" class="look-img" alt="Outfit als Bild" hidden>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="btn primary grow" id="lookShare"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m8 8 4-4 4 4"/><path d="M6 12v6a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-6"/></svg> Teilen oder sichern</button>
+      </div>
+      <p class="muted small center">Tipp: Im Teilen-Menü auf „Bild sichern“ tippen, dann ist es in deinen Fotos.</p>
+    </div>
   </div>
 
   <!-- Menü -->
