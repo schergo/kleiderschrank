@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0e0f13">
+  <meta name="theme-color" content="#040706">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,6 +15,8 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="bg" aria-hidden="true"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><i class="grain"></i></div>
+
   <header class="top">
     <h1 id="title">Outfit</h1>
     <span class="top-sub" id="topSub"></span>
@@ -25,13 +27,13 @@
     <section id="view-outfit" class="view is-active">
       <div id="rows" class="rows"></div>
       <div id="outfitEmpty" class="empty" hidden>
-        <div class="empty-emoji">👕</div>
+        <div class="empty-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7.5a2 2 0 1 1 2-2"/><path d="M12 7.5v1.2L3.6 15.2a1.2 1.2 0 0 0 .7 2.1h15.4a1.2 1.2 0 0 0 .7-2.1L12 8.7"/></svg></div>
         <p>Dein Schrank ist noch leer.</p>
         <button class="btn primary" data-action="add">Erstes Teil hinzufügen</button>
       </div>
       <div class="outfit-bar">
-        <button class="btn ghost" id="randomBtn"><span class="big">🎲</span> Zufall</button>
-        <button class="btn primary" id="saveOutfitBtn"><span class="big">♡</span> Speichern</button>
+        <button class="btn ghost" id="randomBtn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h4v4"/><path d="M4 20 20 4"/><path d="M20 16v4h-4"/><path d="M15 15l5 5"/><path d="M4 4l5 5"/></svg> Zufall</button>
+        <button class="btn primary" id="saveOutfitBtn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg> Speichern</button>
       </div>
     </section>
 
@@ -40,7 +42,7 @@
       <div class="chips scroll" id="closetFilter"></div>
       <div class="grid" id="closetGrid"></div>
       <div id="closetEmpty" class="empty" hidden>
-        <div class="empty-emoji">🧺</div>
+        <div class="empty-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></div>
         <p>Hier ist noch nichts.</p>
         <button class="btn primary" data-action="add">Teil hinzufügen</button>
       </div>
@@ -50,18 +52,18 @@
     <section id="view-saved" class="view">
       <div class="saved-list" id="savedList"></div>
       <div id="savedEmpty" class="empty" hidden>
-        <div class="empty-emoji">♡</div>
+        <div class="empty-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg></div>
         <p>Noch keine Outfits gespeichert.<br>Stell eins zusammen und tippe auf „Speichern“.</p>
       </div>
     </section>
   </main>
 
   <nav class="tabbar">
-    <button class="tab is-active" data-view="outfit"><span class="tab-ico">👔</span><span>Outfit</span></button>
-    <button class="tab" data-view="closet"><span class="tab-ico">🧺</span><span>Schrank</span></button>
-    <button class="tab add" data-action="add" aria-label="Teil hinzufügen"><span>＋</span></button>
-    <button class="tab" data-view="saved"><span class="tab-ico">♡</span><span>Outfits</span></button>
-    <button class="tab" id="tabMenu"><span class="tab-ico">⚙︎</span><span>Mehr</span></button>
+    <button class="tab is-active" data-view="outfit"><svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7.5a2 2 0 1 1 2-2"/><path d="M12 7.5v1.2L3.6 15.2a1.2 1.2 0 0 0 .7 2.1h15.4a1.2 1.2 0 0 0 .7-2.1L12 8.7"/></svg><span>Outfit</span></button>
+    <button class="tab" data-view="closet"><svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg><span>Schrank</span></button>
+    <button class="tab add" data-action="add" aria-label="Teil hinzufügen"><span><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></button>
+    <button class="tab" data-view="saved"><svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span>Outfits</span></button>
+    <button class="tab" id="tabMenu"><svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Mehr</span></button>
   </nav>
 
   <!-- Teil hinzufügen / bearbeiten -->
@@ -76,7 +78,7 @@
 
       <label class="photo-pick" id="photoPick">
         <img id="photoPreview" alt="" hidden>
-        <span class="photo-hint" id="photoHint"><span class="big">📷</span><br>Foto aufnehmen oder auswählen</span>
+        <span class="photo-hint" id="photoHint"><svg class="ico big" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.5-2h5L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/></svg><br>Foto aufnehmen oder auswählen</span>
         <input type="file" id="photoInput" accept="image/*">
       </label>
 

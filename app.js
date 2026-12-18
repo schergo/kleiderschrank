@@ -17,6 +17,9 @@ const COLORS = [
   ['Lila', '#8e5bd6'], ['Gelb', '#f2cf3b'], ['Orange', '#f28a2e'],
   ['Bunt', 'conic-gradient(#f33,#fd3,#3d6,#39f,#a4f,#f33)'],
 ];
+const svgIcon = (body, cls) => '<svg class="' + (cls || 'ico') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>';
+const ICON_TRASH = svgIcon('<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>');
+const ICON_CAMERA = svgIcon('<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.5-2h5L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/>', 'ico big');
 const MAX_SIDE = 1000;      // längste Seite eines gespeicherten Fotos in Pixeln
 const JPEG_QUALITY = 0.82;
 
@@ -319,7 +322,7 @@ function renderSaved() {
     sm.textContent = items.length + (items.length === 1 ? ' Teil · ' : ' Teile · ') + new Date(o.created).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' });
     txt.appendChild(sm);
     meta.appendChild(txt);
-    const del = document.createElement('button'); del.className = 'saved-del'; del.textContent = '🗑'; del.setAttribute('aria-label', 'Outfit löschen');
+    const del = document.createElement('button'); del.className = 'saved-del'; del.innerHTML = ICON_TRASH; del.setAttribute('aria-label', 'Outfit löschen');
     del.addEventListener('click', () => confirmAction('„' + o.name + '“ löschen?', async () => {
       await DB.del('outfits', o.id);
       state.outfits = state.outfits.filter((x) => x.id !== o.id);
@@ -455,7 +458,7 @@ async function shrinkPhoto(file) {
 $('#photoInput').addEventListener('change', async (e) => {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
-  $('#photoHint').innerHTML = '<span class="big">⏳</span><br>Foto wird vorbereitet …';
+  $('#photoHint').innerHTML = '<span class="spinner"></span><br>Foto wird vorbereitet …';
   try {
     const blob = await shrinkPhoto(file);
     state.draft.blob = blob;
@@ -466,7 +469,7 @@ $('#photoInput').addEventListener('change', async (e) => {
     console.error(err);
     toast('Dieses Foto konnte nicht gelesen werden.');
   } finally {
-    $('#photoHint').innerHTML = '<span class="big">📷</span><br>Foto aufnehmen oder auswählen';
+    $('#photoHint').innerHTML = ICON_CAMERA + '<br>Foto aufnehmen oder auswählen';
   }
 });
 
@@ -540,7 +543,7 @@ $('#outfitForm').addEventListener('submit', async (e) => {
   await DB.put('outfits', o);
   state.outfits.push(o);
   closeSheet($('#outfitSheet'));
-  toast('Outfit gespeichert ♡');
+  toast('Outfit gespeichert');
 });
 
 $('#randomBtn').addEventListener('click', randomOutfit);
