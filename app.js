@@ -2,14 +2,16 @@
 /* Digitaler Kleiderschrank – alles bleibt lokal im Browser (IndexedDB). */
 
 /* ---------- Grunddaten ---------- */
-const CATS = [ // Reihenfolge in der Outfit-Ansicht: von oben nach unten am Körper
+const CATS = [ // von oben nach unten am Körper
+  { id: 'muetze', name: 'Mütze', one: 'Mütze' },
   { id: 'jacke', name: 'Jacke', one: 'Jacke' },
   { id: 'pullover', name: 'Pullover', one: 'Pullover' },
   { id: 'tshirt', name: 'T-Shirt', one: 'T-Shirt' },
   { id: 'hose', name: 'Hose', one: 'Hose' },
   { id: 'schuhe', name: 'Schuhe', one: 'Schuhe' },
+  { id: 'accessoire', name: 'Accessoire', one: 'Accessoire' },
 ];
-const CAT_PICK_ORDER = ['tshirt', 'pullover', 'hose', 'schuhe', 'jacke'];
+const CAT_PICK_ORDER = ['tshirt', 'pullover', 'jacke', 'hose', 'schuhe', 'muetze', 'accessoire'];
 const COLORS = [
   ['Schwarz', '#111216'], ['Weiß', '#f4f4f2'], ['Grau', '#8a8f98'], ['Navy', '#1f2a52'],
   ['Blau', '#3b6fd8'], ['Hellblau', '#8cc3ff'], ['Grün', '#3f9b5a'], ['Oliv', '#6b7240'],
@@ -17,9 +19,12 @@ const COLORS = [
   ['Lila', '#8e5bd6'], ['Gelb', '#f2cf3b'], ['Orange', '#f28a2e'],
   ['Bunt', 'conic-gradient(#f33,#fd3,#3d6,#39f,#a4f,#f33)'],
 ];
+const WANN = [['', 'Immer'], ['kalt', 'Nur bei Kälte'], ['warm', 'Nur bei Wärme']];
 const svgIcon = (body, cls) => '<svg class="' + (cls || 'ico') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>';
-const ICON_TRASH = svgIcon('<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>');
 const ICON_CAMERA = svgIcon('<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.5-2h5L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/>', 'ico big');
+const ICON_LOCK = svgIcon('<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>');
+const ICON_NONE = svgIcon('<circle cx="12" cy="12" r="8"/><path d="m6.5 17.5 11-11"/>');
+const ICON_PLUS = svgIcon('<path d="M12 5v14M5 12h14"/>');
 const MAX_SIDE = 1000;      // längste Seite eines gespeicherten Fotos in Pixeln
 const JPEG_QUALITY = 0.82;
 
@@ -27,6 +32,24 @@ const $ = (sel) => document.querySelector(sel);
 const catById = (id) => CATS.find((c) => c.id === id);
 const colorHex = (name) => (COLORS.find((c) => c[0] === name) || [])[1];
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const ruhig = matchMedia('(prefers-reduced-motion: reduce)');
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function readLS(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v && typeof v === 'object' ? v : fallback; } catch (e) { return fallback; }
+}
+function writeLS(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* voll oder gesperrt */ } }
+
+/* ---------- Tage (Ortszeit, als „2026-12-22“) ---------- */
+function iso(d) { d = d || new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function dayPlus(n) { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return d; }
+function daysSince(day) { return Math.round((new Date(iso() + 'T12:00') - new Date(day + 'T12:00')) / 864e5); }
+function vorTagen(n) { return n <= 0 ? 'heute' : n === 1 ? 'gestern' : 'vor ' + n + ' Tagen'; }
 
 /* ---------- IndexedDB ---------- */
 const DB = {
@@ -63,21 +86,19 @@ const state = {
   outfits: [],
   view: 'outfit',
   filter: 'alle',
-  current: {},   // Kategorie -> Index in der Reihe
-  rowsOn: loadRowsOn(),
+  sort: localStorage.getItem('sort') || 'art',
+  search: '',
+  pick: readLS('pick', {}),     // Kategorie -> Teil-ID
+  rowsOn: readLS('rowsOn', { jacke: false, pullover: true, tshirt: true, hose: true, schuhe: true }),
+  lock: {},                     // Kategorie -> beim Vorschlag festhalten
+  cat: 'tshirt',                // gewählte Kategorie unter der Bühne
+  back: [],                     // frühere Outfits für „Zurück“
   editing: null, // Teil, das gerade bearbeitet wird
-  draft: null,   // { blob, cat, color }
+  draft: null,
+  queue: [], queueTotal: 0,     // mehrere Fotos auf einmal
 };
 const urls = new Map(); // Teil-ID -> Objekt-URL für das Foto
-
-function loadRowsOn() {
-  try {
-    const saved = JSON.parse(localStorage.getItem('rowsOn'));
-    if (saved && typeof saved === 'object') return saved;
-  } catch (e) { /* nichts */ }
-  return { jacke: false, pullover: true, tshirt: true, hose: true, schuhe: true };
-}
-function saveRowsOn() { localStorage.setItem('rowsOn', JSON.stringify(state.rowsOn)); }
+function savePick() { writeLS('pick', state.pick); writeLS('rowsOn', state.rowsOn); }
 
 function imgUrl(item) {
   if (!item) return '';
@@ -94,12 +115,30 @@ function forgetUrl(id) {
   if (u) { URL.revokeObjectURL(u.url); urls.delete(id); }
 }
 
+
+function itemById(id) { return state.items.find((i) => i.id === id); }
 function itemsOf(cat) {
   return state.items.filter((i) => i.cat === cat).sort((a, b) => b.created - a.created);
 }
-function itemLabel(item) {
-  return item.name || [catById(item.cat).one, item.color].filter(Boolean).join(' · ');
+// Teile, die gerade tragbar sind (nicht in der Wäsche) – außer es gibt sonst keine
+function freeOf(cat) {
+  const all = itemsOf(cat), clean = all.filter((i) => !i.wash);
+  return clean.length ? clean : all;
 }
+function currentItem(cat) {
+  if (state.rowsOn[cat] === false) return null;
+  const it = itemById(state.pick[cat]);
+  return it && it.cat === cat ? it : freeOf(cat)[0] || null;
+}
+function currentOutfit() {
+  const pick = {};
+  for (const c of CATS) { const it = currentItem(c.id); if (it) pick[c.id] = it.id; }
+  return pick;
+}
+function itemLabel(item) {
+  return item.name || [catById(item.cat).one, item.color].filter(Boolean).join(', ');
+}
+function lastWorn(item) { const w = item.worn || []; return w.length ? daysSince(w.reduce((a, b) => (a > b ? a : b))) : null; }
 
 /* ---------- Hinweise ---------- */
 let toastTimer = 0;
@@ -108,7 +147,7 @@ function toast(text) {
   t.textContent = text;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 2200);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
 }
 
 /* ---------- Ansichten wechseln ---------- */
@@ -116,266 +155,622 @@ const TITLES = { outfit: 'Outfit', closet: 'Schrank', saved: 'Outfits' };
 function showView(view) {
   state.view = view;
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('is-active', v.id === 'view-' + view));
-  document.querySelectorAll('.tab[data-view]').forEach((t) => t.classList.toggle('is-active', t.dataset.view === view));
+  document.querySelectorAll('.tab[data-view]').forEach((t) => {
+    t.classList.toggle('is-active', t.dataset.view === view);
+    if (t.dataset.view === view) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+  });
   $('#title').textContent = TITLES[view];
   render();
 }
-
 function render() {
-  const n = state.items.length;
-  $('#topSub').textContent = n === 1 ? '1 Teil' : n + ' Teile';
-  if (state.view === 'outfit') renderRows();
+  $('#weatherBtn').hidden = state.view !== 'outfit' || !state.items.length;
+  $('#backupDot').hidden = !backupDue();
+  renderWeather();
+  if (state.view === 'outfit') renderOutfit();
   if (state.view === 'closet') renderCloset();
   if (state.view === 'saved') renderSaved();
 }
 
-/* ---------- Outfit-Ansicht ---------- */
-function renderRows() {
-  const rows = $('#rows');
-  const empty = state.items.length === 0;
+/* ---------- Anordnung am Körper (für Bühne und Bild gleich) ---------- */
+const TOPS = ['tshirt', 'pullover', 'jacke']; // von innen nach außen
+const ratio = new Map(); // Teil-ID -> Breite / Höhe
+const FALLBACK = { muetze: 1.4, jacke: 1, pullover: 1, tshirt: 1, hose: 0.6, schuhe: 1.8, accessoire: 0.8 };
+
+function fit(r, w, h) { return w / r > h ? { w: h * r, h } : { w, h: w / r }; }
+
+// items: Kategorie -> Teil. Ergebnis: Boxen in einem Feld mit Breite 1 und Höhe H
+function layout(items, H) {
+  const size = (c, w, h) => fit(ratio.get(items[c].id + ':' + (items[c].updated || 0)) || FALLBACK[c], w, h);
+  const out = [], tops = TOPS.filter((c) => items[c]);
+  let y = 0, halfW = 0;
+  const put = (cat, cx, top, s, z) => { out.push({ cat, x: cx - s.w / 2, y: top, w: s.w, h: s.h, z }); halfW = Math.max(halfW, Math.abs(cx) + s.w / 2); };
+  if (items.muetze) { const s = size('muetze', 0.44, 0.36); put('muetze', 0, y, s, 6); y += s.h + 0.02; }
+  if (tops.length) {
+    const n = tops.length, step = n === 1 ? 0 : n === 2 ? 0.56 : 0.5;
+    const ss = tops.map((c) => size(c, 1.12, 1));
+    tops.forEach((c, i) => put(c, (i - (n - 1) / 2) * step, y, ss[i], 3 + i));
+    y += Math.max(...ss.map((s) => s.h)) - (items.hose ? 0.09 : -0.03);
+  }
+  const hoseY = y;
+  if (items.hose) { const s = size('hose', 0.66, 1.32); put('hose', 0, y, s, 1); y += s.h - (items.schuhe ? 0.05 : 0); }
+  if (items.schuhe) { const s = size('schuhe', 0.62, 0.5); put('schuhe', 0, y, s, 2); y += s.h; }
+  if (items.accessoire) {
+    const s = size('accessoire', 0.34, 0.42), legs = out.find((o) => o.cat === 'hose');
+    put('accessoire', legs || tops.length ? Math.max(legs ? legs.w / 2 : 0, 0.3) + 0.26 : 0, hoseY + (items.hose ? 0.3 : 0), s, 7);
+    y = Math.max(y, hoseY + (items.hose ? 0.3 : 0) + s.h);
+  }
+  if (!out.length) return out;
+  const f = Math.min(H / y, 0.5 / halfW), off = (H - y * f) / 2;
+  return out.map((o) => ({ cat: o.cat, z: o.z, x: 0.5 + o.x * f, y: off + o.y * f, w: o.w * f, h: o.h * f }));
+}
+
+/* ---------- Outfit-Ansicht: Bühne ---------- */
+const FIG_H = 1.25; // Feld der Figur ist 4:5
+const pieces = new Map(); // Kategorie -> Element auf der Bühne
+
+function renderOutfit() {
+  const empty = !state.items.length;
   $('#outfitEmpty').hidden = !empty;
-  rows.hidden = empty;
-  document.querySelector('.outfit-bar').hidden = empty;
+  $('#outfitWork').hidden = empty;
   if (empty) return;
+  if (!itemsOf(state.cat).length) state.cat = (CATS.find((c) => currentItem(c.id)) || CATS.find((c) => itemsOf(c.id).length)).id;
+  renderStage();
+  renderTray();
+}
 
-  rows.textContent = '';
-  for (const cat of CATS) {
-    const list = itemsOf(cat.id);
-    const on = state.rowsOn[cat.id] !== false;
-    const row = document.createElement('div');
-    row.className = 'row' + (on ? '' : ' is-off');
-    row.dataset.cat = cat.id;
+function renderStage() {
+  const fig = $('#figure'), items = {};
+  for (const c of CATS) { const it = currentItem(c.id); if (it) items[c.id] = it; }
+  const boxes = layout(items, FIG_H);
+  for (const [cat, p] of pieces) if (!items[cat]) { p.remove(); pieces.delete(cat); }
+  for (const b of boxes) {
+    const item = items[b.cat];
+    let p = pieces.get(b.cat);
+    if (!p) {
+      p = el('button', 'piece'); p.type = 'button'; p.dataset.cat = b.cat;
+      p.appendChild(el('img')); p.firstChild.alt = ''; p.firstChild.draggable = false;
+      addSwipe(p, b.cat);
+      pieces.set(b.cat, p); fig.appendChild(p);
+    }
+    p.style.cssText = 'left:' + b.x * 100 + '%;top:' + (b.y / FIG_H) * 100 + '%;width:' + b.w * 100 + '%;height:' + (b.h / FIG_H) * 100 + '%;z-index:' + b.z;
+    p.classList.toggle('is-photo', !item.cutout);
+    p.classList.toggle('is-sel', state.cat === b.cat);
+    p.setAttribute('aria-label', catById(b.cat).one + ': ' + itemLabel(item) + '. Wischen oder Pfeiltasten zum Wechseln');
+    const img = p.firstChild, src = imgUrl(item);
+    if (img.getAttribute('src') !== src) img.src = src;
+    needRatio(item);
+  }
+  $('#stageEmpty').hidden = boxes.length > 0;
+  $('#undoBtn').hidden = !state.back.length;
+  const ids = Object.values(items), today = iso();
+  $('#wearBtn').classList.toggle('is-on', ids.length > 0 && ids.every((i) => (i.worn || []).includes(today)));
+  $('#wearText').textContent = $('#wearBtn').classList.contains('is-on') ? 'Heute an' : 'Anziehen';
+}
 
-    const head = document.createElement('div');
-    head.className = 'row-head';
-    const b = document.createElement('b'); b.textContent = cat.name; head.appendChild(b);
-    const tog = document.createElement('button');
-    tog.className = 'row-toggle';
-    tog.textContent = on ? 'ausblenden' : 'einblenden';
-    tog.setAttribute('aria-label', cat.name + (on ? ' ausblenden' : ' einblenden'));
-    tog.addEventListener('click', () => {
-      state.rowsOn[cat.id] = !on; saveRowsOn(); renderRows();
+// Seitenverhältnis einmal messen, danach die Bühne neu anordnen
+const ratioJobs = new Set();
+function needRatio(item) {
+  const key = item.id + ':' + (item.updated || 0);
+  if (ratio.has(key) || ratioJobs.has(key)) return null;
+  ratioJobs.add(key);
+  const img = new Image(); img.src = imgUrl(item);
+  return img.decode().then(() => {
+    ratio.set(key, img.naturalWidth / img.naturalHeight || 1);
+    if (state.view === 'outfit') renderStage();
+  }).catch(() => ratio.set(key, FALLBACK[item.cat]));
+}
+
+let noteTimer = 0;
+function note(text) {
+  const n = $('#note'); n.textContent = text || ''; n.hidden = !text;
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => { n.hidden = true; }, 6000);
+}
+
+// Ein Teil weiter (+1) oder zurück (-1), mit Schieben zur Seite
+async function step(cat, dir, fromX) {
+  const list = freeOf(cat), now = currentItem(cat), p = pieces.get(cat);
+  if (!now) return;
+  if (list.length < 2 && list[0] === now) {
+    if (p) p.style.transform = '';
+    note('Du hast erst ' + (itemsOf(cat).length > 1 ? 'ein sauberes Teil' : 'ein Teil') + ' in „' + catById(cat).name + '“.');
+    return;
+  }
+  const i = list.indexOf(now);
+  const next = list[((i < 0 ? 0 : i + dir) + list.length) % list.length];
+  localStorage.setItem('kannWischen', '1'); note('');
+  state.cat = cat; state.pick[cat] = next.id; savePick();
+  const pre = new Image(); pre.src = imgUrl(next);
+  const ready = pre.decode().catch(() => {});
+  if (p && !ruhig.matches) {
+    p.style.transform = '';
+    await p.animate([{ transform: 'translateX(' + (fromX || 0) + 'px)', opacity: 1 }, { transform: 'translateX(' + -dir * 130 + 'px)', opacity: 0 }], { duration: 120, easing: 'ease-in' }).finished.catch(() => {});
+  } else if (p) p.style.transform = '';
+  await ready;
+  if (state.view !== 'outfit') return;
+  renderStage(); renderTray();
+  const q = pieces.get(cat);
+  if (q && !ruhig.matches) q.animate([{ transform: 'translateX(' + dir * 110 + 'px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,.9,.3,1)' });
+}
+
+function addSwipe(p, cat) {
+  let x0 = 0, dx = 0, t0 = 0, on = false;
+  p.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    on = true; x0 = e.clientX; dx = 0; t0 = e.timeStamp;
+    p.setPointerCapture(e.pointerId);
+  });
+  p.addEventListener('pointermove', (e) => {
+    if (!on) return;
+    dx = e.clientX - x0;
+    if (Math.abs(dx) > 6) p.style.transform = 'translateX(' + dx + 'px) rotate(' + dx / 40 + 'deg)';
+  });
+  const end = (e) => {
+    if (!on) return;
+    on = false;
+    const quick = Math.abs(dx) > 18 && Math.abs(dx) / Math.max(1, e.timeStamp - t0) > 0.35;
+    if (e.type === 'pointerup' && (Math.abs(dx) > 48 || quick)) { step(cat, dx < 0 ? 1 : -1, dx); return; }
+    p.style.transform = '';
+    if (e.type === 'pointerup' && Math.abs(dx) <= 8) selectCat(cat);
+  };
+  p.addEventListener('pointerup', end);
+  p.addEventListener('pointercancel', end);
+  p.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); step(cat, e.key === 'ArrowRight' ? 1 : -1); }
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectCat(cat); }
+  });
+}
+
+function selectCat(cat) { state.cat = cat; renderStage(); renderTray(); }
+
+/* ---------- Auswahl unter der Bühne ---------- */
+function renderTray() {
+  const cats = $('#trayCats');
+  const keep = cats.scrollLeft;
+  cats.textContent = '';
+  for (const c of CATS) {
+    const on = !!currentItem(c.id);
+    const b = el('button', 'chip' + (state.cat === c.id ? ' is-on' : '') + (on ? '' : ' is-out'), c.name);
+    b.type = 'button'; b.setAttribute('aria-pressed', state.cat === c.id);
+    if (state.lock[c.id] && on) b.insertAdjacentHTML('beforeend', ICON_LOCK);
+    b.addEventListener('click', () => selectCat(c.id));
+    cats.appendChild(b);
+  }
+  cats.scrollLeft = keep;
+  const chip = cats.querySelector('.is-on');
+  if (chip) scrollIntoRow(cats, chip);
+
+  const cat = state.cat, box = $('#trayItems'), now = currentItem(cat);
+  const sameCat = box.dataset.cat === cat, keepX = box.scrollLeft, keepY = box.scrollTop;
+  box.textContent = ''; box.dataset.cat = cat;
+  const tool = (icon, text, on, fn) => {
+    const b = el('button', 'pick tool' + (on ? ' is-on' : '')); b.type = 'button';
+    b.innerHTML = icon; b.appendChild(el('span', '', text)); b.setAttribute('aria-pressed', !!on);
+    b.addEventListener('click', fn); box.appendChild(b);
+  };
+  const list = itemsOf(cat);
+  if (list.length) {
+    tool(ICON_NONE, 'Ohne', !now, () => { state.rowsOn[cat] = false; state.lock[cat] = false; savePick(); renderOutfit(); });
+    tool(ICON_LOCK, 'Festhalten', !!(now && state.lock[cat]), () => {
+      if (!now) { toast('Wähl zuerst ein Teil aus.'); return; }
+      state.lock[cat] = !state.lock[cat];
+      if (state.lock[cat]) toast(catById(cat).one + ' bleibt beim Vorschlag so.');
+      renderTray();
     });
-    head.appendChild(tog);
-    const count = document.createElement('span'); count.className = 'row-count'; head.appendChild(count);
-    row.appendChild(head);
+  }
+  for (const item of list) {
+    const b = el('button', 'pick' + (now === item ? ' is-on' : '') + (item.cutout ? ' is-cut' : '') + (item.wash ? ' is-wash' : ''));
+    b.type = 'button'; b.setAttribute('aria-pressed', now === item);
+    b.setAttribute('aria-label', itemLabel(item) + (item.wash ? ', in der Wäsche' : ''));
+    const img = el('img'); img.src = imgUrl(item); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+    b.appendChild(img);
+    if (item.wash) b.appendChild(el('small', '', 'Wäsche'));
+    b.addEventListener('click', () => { state.rowsOn[cat] = true; state.pick[cat] = item.id; savePick(); note(''); renderOutfit(); });
+    box.appendChild(b);
+  }
+  tool(ICON_PLUS, list.length ? 'Neu' : catById(cat).one + ' hinzufügen', false, () => openItemSheet(null, cat));
+  if (sameCat) { box.scrollLeft = keepX; box.scrollTop = keepY; } else { box.scrollLeft = 0; box.scrollTop = 0; }
+  const sel = box.querySelector('.pick.is-on:not(.tool)');
+  if (sel) scrollIntoRow(box, sel);
+}
+function scrollIntoRow(box, node) {
+  const a = node.offsetLeft - box.offsetLeft, b = a + node.offsetWidth;
+  if (a < box.scrollLeft + 8 || b > box.scrollLeft + box.clientWidth - 8) box.scrollLeft = a - (box.clientWidth - node.offsetWidth) / 2;
+}
 
-    const strip = document.createElement('div');
-    strip.className = 'strip';
-    if (!list.length) {
-      const s = document.createElement('button');
-      s.className = 'slide empty-slide';
-      s.textContent = 'Noch keine ' + cat.name + ' – tippe hier zum Hinzufügen';
-      s.addEventListener('click', () => openItemSheet(null, cat.id));
-      strip.appendChild(s);
-    }
-    for (const item of list) {
-      const s = document.createElement('div');
-      s.className = 'slide' + (item.cutout ? ' is-cut' : '');
-      s.dataset.id = item.id;
-      const img = document.createElement('img');
-      img.src = imgUrl(item); img.alt = itemLabel(item); img.decoding = 'async';
-      s.appendChild(img);
-      if (item.name || item.color) {
-        const l = document.createElement('span'); l.className = 'slide-label'; l.textContent = itemLabel(item);
-        s.appendChild(l);
-      }
-      strip.appendChild(s);
-    }
-    row.appendChild(strip);
-    rows.appendChild(row);
+/* ---------- Farben erkennen und beurteilen ---------- */
+function lab(r, g, b) {
+  const f = (v) => { v /= 255; return v > 0.04045 ? Math.pow((v + 0.055) / 1.055, 2.4) : v / 12.92; };
+  const R = f(r), G = f(g), B = f(b), k = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const x = k((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.9505), y = k(0.2126 * R + 0.7152 * G + 0.0722 * B), z = k((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.089);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+const PALETTE = COLORS.filter((c) => c[1][0] === '#').map(([name, h]) => [name, lab(parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16))]);
+const NEUTRAL = ['Schwarz', 'Weiß', 'Grau', 'Navy', 'Beige', 'Braun'];
 
-    if (list.length) {
-      const idx = Math.min(state.current[cat.id] || 0, list.length - 1);
-      state.current[cat.id] = idx;
-      requestAnimationFrame(() => { sizeStrip(strip); scrollToIndex(strip, idx, false); });
-      let t = 0;
-      strip.addEventListener('scroll', () => {
-        clearTimeout(t);
-        t = setTimeout(() => onStripSettled(row, strip, list), 70);
-      }, { passive: true });
+// Häufigste Farbe eines Teils. Bei Fotos mit Hintergrund zählt nur die Mitte.
+async function dominantColor(blob, isCut) {
+  const img = await loadImage(blob);
+  try {
+    const N = 48, c = document.createElement('canvas'); c.width = c.height = N;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    const w = img.naturalWidth, h = img.naturalHeight, m = isCut ? 0 : 0.3;
+    ctx.drawImage(img, w * m, h * m, w * (1 - 2 * m), h * (1 - 2 * m), 0, 0, N, N);
+    const d = ctx.getImageData(0, 0, N, N).data, votes = {};
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 200) continue;
+      const [L, a, b] = lab(d[i], d[i + 1], d[i + 2]);
+      let best = '', bd = Infinity;
+      // Helligkeit zählt weniger als der Farbton, wegen Falten und Schatten
+      for (const [name, q] of PALETTE) { const dd = (L - q[0]) ** 2 * 0.45 + (a - q[1]) ** 2 + (b - q[2]) ** 2; if (dd < bd) { bd = dd; best = name; } }
+      votes[best] = (votes[best] || 0) + 1; n++;
     }
-    markCurrent(row, list);
+    const top = Object.entries(votes).sort((x, y) => y[1] - x[1]);
+    if (!n) return '';
+    const bunt = top.filter(([name, v]) => !NEUTRAL.includes(name) && v / n > 0.12).length;
+    return bunt >= 3 && top[0][1] / n < 0.45 ? 'Bunt' : top[0][0];
+  } finally { freeImage(img); }
+}
+
+// Teile ohne eingetragene Farbe: im Hintergrund erkennen, nur für die Vorschläge
+const autoColor = readLS('autoColor', {});
+const colorOf = (item) => item.color || autoColor[item.id + ':' + (item.updated || 0)] || '';
+async function learnColors() {
+  let changed = false;
+  for (const it of state.items.slice()) {
+    const key = it.id + ':' + (it.updated || 0);
+    if (it.color || autoColor[key] !== undefined) continue;
+    try { autoColor[key] = await dominantColor(it.blob, it.cutout); changed = true; } catch (e) { autoColor[key] = ''; }
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  if (changed) writeLS('autoColor', autoColor);
+}
+
+const HUE = { Rot: 5, Orange: 28, Gelb: 48, Oliv: 75, Grün: 135, Hellblau: 205, Blau: 220, Lila: 268, Rosa: 340 };
+// 0 (beißt sich) bis 1 (passt): eine kräftige Farbe zu ruhigen Farben ist ideal
+function harmony(items) {
+  const kraft = new Set();
+  for (const it of items) {
+    const c = colorOf(it);
+    if (!c || NEUTRAL.includes(c)) continue;
+    if (it.cat === 'hose' && (c === 'Blau' || c === 'Hellblau')) continue; // Jeans passen zu allem
+    kraft.add(c);
+  }
+  const k = [...kraft];
+  if (!k.length) return 0.8;
+  if (k.length === 1) return 1;
+  if (k.length > 2 || k.includes('Bunt')) return 0;
+  let d = Math.abs(HUE[k[0]] - HUE[k[1]]); d = Math.min(d, 360 - d);
+  return d <= 65 ? 0.7 : d >= 150 ? 0.45 : 0.2;
+}
+
+/* ---------- Vorschlag ---------- */
+function rememberOutfit() {
+  state.back.push({ pick: currentOutfit(), on: Object.assign({}, state.rowsOn) });
+  if (state.back.length > 15) state.back.shift();
+}
+function suggest() {
+  const w = weatherNow(), on = {};
+  for (const c of CATS) on[c.id] = state.rowsOn[c.id] !== false;
+  if (w) { // Schichten nach Temperatur
+    const has = (c) => freeOf(c).length > 0;
+    if (!state.lock.jacke) on.jacke = has('jacke') && (w.t < 11 || w.rain);
+    if (!state.lock.pullover) on.pullover = has('pullover') && w.t < 17;
+    if (!state.lock.muetze && w.t >= 5) on.muetze = false;
+    if (!state.lock.tshirt) on.tshirt = has('tshirt');
+  }
+  const pool = {};
+  for (const c of CATS) {
+    if (!on[c.id]) continue;
+    if (state.lock[c.id] && currentItem(c.id)) { pool[c.id] = [currentItem(c.id)]; continue; }
+    let list = freeOf(c.id);
+    if (w) {
+      const passt = list.filter((i) => !(i.wann === 'warm' && w.t < 15) && !(i.wann === 'kalt' && w.t > 18));
+      if (passt.length) list = passt;
+    }
+    if (list.length) pool[c.id] = list;
+  }
+  const cats = Object.keys(pool), before = JSON.stringify(currentOutfit());
+  let best = null, bestScore = -Infinity;
+  for (let n = 0; n < 160; n++) {
+    const pick = {}, chosen = [];
+    for (const c of CATS) if (pool[c.id]) { const it = pool[c.id][Math.floor(Math.random() * pool[c.id].length)]; pick[c.id] = it.id; chosen.push(it); }
+    if (JSON.stringify(pick) === before) continue;
+    const fresh = chosen.reduce((s, i) => { const d = lastWorn(i); return s + (d === null ? 1 : Math.min(d, 14) / 14); }, 0) / chosen.length;
+    const score = harmony(chosen) + fresh * 0.6 + Math.random() * 0.45;
+    if (score > bestScore) { bestScore = score; best = pick; }
+  }
+  if (!best || !cats.length) { toast('Für einen Vorschlag brauchst du mehr Teile, die sauber und nicht festgehalten sind.'); return; }
+  rememberOutfit();
+  for (const c of CATS) if (itemsOf(c.id).length) state.rowsOn[c.id] = !!best[c.id];
+  Object.assign(state.pick, best); savePick();
+  renderOutfit();
+  if (!ruhig.matches) [...pieces.values()].forEach((p, i) => p.animate([{ transform: 'translateY(14px) scale(.96)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, delay: i * 35, fill: 'backwards', easing: 'cubic-bezier(.2,.9,.3,1)' }));
+  const farben = [...new Set(Object.values(best).map((id) => colorOf(itemById(id))).filter(Boolean))];
+  const text = farben.length > 1 ? farben.slice(0, -1).join(', ') + ' und ' + farben[farben.length - 1] : farben[0] ? 'Alles in ' + farben[0] : '';
+  note([text, w && w.short].filter(Boolean).join(', '));
+}
+$('#suggestBtn').addEventListener('click', suggest);
+$('#undoBtn').addEventListener('click', () => {
+  const b = state.back.pop();
+  if (!b) return;
+  state.rowsOn = b.on; Object.assign(state.pick, b.pick); savePick(); note(''); renderOutfit();
+});
+
+/* ---------- Anziehen: merkt sich, was wann getragen wurde ---------- */
+$('#wearBtn').addEventListener('click', async () => {
+  const list = Object.values(currentOutfit()).map(itemById), today = iso();
+  if (!list.length) { toast('Wähl zuerst etwas zum Anziehen aus.'); return; }
+  const undo = list.every((i) => (i.worn || []).includes(today));
+  try {
+    for (const it of list) {
+      const worn = (it.worn || []).filter((d) => d !== today);
+      if (!undo) worn.push(today);
+      it.worn = worn.slice(-400);
+      await DB.put('items', it);
+    }
+  } catch (err) { console.error(err); toast('Konnte nicht gespeichert werden. Ist der Speicher voll?'); return; }
+  renderStage();
+  toast(undo ? 'Für heute wieder ausgetragen' : 'Eingetragen: heute angezogen');
+});
+
+/* ---------- Wetter ---------- */
+const WETTER_FEST = { kalt: ['Kalt', 3], mild: ['Mild', 13], warm: ['Warm', 23] };
+let wetter = readLS('wetter', { art: '' }); // art: '', 'auto', 'kalt', 'mild', 'warm'
+
+function weatherNow() {
+  if (WETTER_FEST[wetter.art]) { const [n, t] = WETTER_FEST[wetter.art]; return { t, rain: false, chip: n, short: 'für ' + n.toLowerCase() + 'es Wetter' }; }
+  if (wetter.art === 'auto' && wetter.when && Date.now() - wetter.when < 6 * 36e5) {
+    const g = Math.round(wetter.now);
+    return { t: (wetter.now + wetter.max) / 2, rain: wetter.rain, chip: g + '°' + (wetter.rain ? ', Regen' : ''), short: 'für ' + g + '°' + (wetter.rain ? ' und Regen' : '') };
+  }
+  return null;
+}
+function renderWeather() {
+  const w = weatherNow();
+  $('#weatherText').textContent = w ? w.chip : 'Wetter';
+  $('#weatherBtn').classList.toggle('is-on', !!w);
+  document.querySelectorAll('#weatherSheet [data-wetter]').forEach((b) => { b.classList.toggle('is-on', b.dataset.wetter === wetter.art); b.setAttribute('aria-pressed', b.dataset.wetter === wetter.art); });
+}
+async function fetchWeather() {
+  const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + wetter.lat + '&longitude=' + wetter.lon +
+    '&current=temperature_2m&daily=temperature_2m_max,precipitation_probability_max&timezone=auto&forecast_days=1';
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 9000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal });
+    if (!r.ok) throw new Error('Wetter ' + r.status);
+    const d = await r.json(), now = d.current.temperature_2m, max = d.daily.temperature_2m_max[0];
+    if (typeof now !== 'number' || typeof max !== 'number') throw new Error('Wetterdaten unvollständig');
+    Object.assign(wetter, { now, max, rain: (d.daily.precipitation_probability_max[0] || 0) >= 55, when: Date.now() });
+    writeLS('wetter', wetter);
+  } finally { clearTimeout(t); }
+}
+async function setWeather(art) {
+  const status = $('#weatherStatus');
+  if (art !== 'auto') { wetter = { art, lat: wetter.lat, lon: wetter.lon }; writeLS('wetter', wetter); renderWeather(); closeSheet($('#weatherSheet')); return; }
+  status.textContent = 'Standort und Wetter werden abgefragt …';
+  try {
+    const pos = await new Promise((res, rej) => (navigator.geolocation ? navigator.geolocation.getCurrentPosition(res, rej, { timeout: 12000, maximumAge: 36e5 }) : rej(new Error('kein Standort'))));
+    // auf etwa 10 km gerundet: reicht fürs Wetter und verrät nicht die Adresse
+    wetter = { art: 'auto', lat: pos.coords.latitude.toFixed(1), lon: pos.coords.longitude.toFixed(1) };
+    await fetchWeather();
+    status.textContent = '';
+    renderWeather(); closeSheet($('#weatherSheet'));
+  } catch (err) {
+    console.warn(err);
+    wetter = { art: '' }; writeLS('wetter', wetter); renderWeather();
+    status.textContent = err && err.code === 1 ? 'Der Standort ist nicht erlaubt. Wähl das Wetter unten selbst aus.' : 'Das Wetter ist gerade nicht erreichbar. Wähl es unten selbst aus.';
   }
 }
-
-// Karten etwa im Hochformat, so groß wie die Reihe hoch ist
-function sizeStrip(strip) {
-  const w = Math.min(strip.clientWidth * 0.72, strip.clientHeight * 0.9);
-  if (w > 0) strip.style.setProperty('--sw', Math.round(w) + 'px');
-  strip.classList.toggle('is-small', w < 120);
-}
-
-function scrollToIndex(strip, idx, smooth) {
-  const s = strip.children[idx];
-  if (!s) return;
-  const left = s.offsetLeft - (strip.clientWidth - s.clientWidth) / 2;
-  strip.scrollTo({ left, behavior: smooth ? 'smooth' : 'auto' });
-}
-
-function onStripSettled(row, strip, list) {
-  const mid = strip.scrollLeft + strip.clientWidth / 2;
-  let best = 0, bd = Infinity;
-  Array.from(strip.children).forEach((s, i) => {
-    const d = Math.abs(s.offsetLeft + s.clientWidth / 2 - mid);
-    if (d < bd) { bd = d; best = i; }
-  });
-  state.current[row.dataset.cat] = best;
-  markCurrent(row, list);
-}
-
-function markCurrent(row, list) {
-  const idx = state.current[row.dataset.cat] || 0;
-  const strip = row.querySelector('.strip');
-  Array.from(strip.children).forEach((s, i) => s.classList.toggle('is-current', i === idx));
-  row.querySelector('.row-count').textContent = list.length ? (idx + 1) + ' / ' + list.length : '';
-}
-
-function currentOutfit() {
-  const pick = {};
-  for (const cat of CATS) {
-    if (state.rowsOn[cat.id] === false) continue;
-    const list = itemsOf(cat.id);
-    if (!list.length) continue;
-    pick[cat.id] = list[Math.min(state.current[cat.id] || 0, list.length - 1)].id;
-  }
-  return pick;
-}
-
-function randomOutfit() {
-  let changed = 0;
-  document.querySelectorAll('#rows .row').forEach((row) => {
-    const cat = row.dataset.cat;
-    if (state.rowsOn[cat] === false) return;
-    const list = itemsOf(cat);
-    if (list.length < 2) return;
-    let idx;
-    do { idx = Math.floor(Math.random() * list.length); } while (idx === state.current[cat]);
-    state.current[cat] = idx;
-    scrollToIndex(row.querySelector('.strip'), idx, true);
-    markCurrent(row, list);
-    changed++;
-  });
-  if (!changed) toast('Für den Zufall brauchst du mindestens 2 Teile in einer Reihe.');
-  if (navigator.vibrate) navigator.vibrate(15);
-}
+$('#weatherBtn').addEventListener('click', () => { $('#weatherStatus').textContent = ''; renderWeather(); openSheet('#weatherSheet'); });
+document.querySelectorAll('#weatherSheet [data-wetter]').forEach((b) => b.addEventListener('click', () => setWeather(b.dataset.wetter)));
 
 /* ---------- Schrank ---------- */
 function renderCloset() {
-  const filter = $('#closetFilter');
+  const filter = $('#closetFilter'), keep = filter.scrollLeft;
   filter.textContent = '';
-  const mkChip = (id, label) => {
-    const c = document.createElement('button');
-    c.className = 'chip' + (state.filter === id ? ' is-on' : '');
-    c.textContent = label;
+  const wash = state.items.filter((i) => i.wash);
+  if (state.filter === 'wash' && !wash.length) state.filter = 'alle';
+  const mkChip = (id, label, n) => {
+    const c = el('button', 'chip' + (state.filter === id ? ' is-on' : ''), label);
+    c.appendChild(el('span', 'num', n)); c.setAttribute('aria-pressed', state.filter === id);
     c.addEventListener('click', () => { state.filter = id; renderCloset(); });
     filter.appendChild(c);
   };
-  mkChip('alle', 'Alle · ' + state.items.length);
-  for (const id of CAT_PICK_ORDER) mkChip(id, catById(id).name + ' · ' + itemsOf(id).length);
+  mkChip('alle', 'Alle', state.items.length);
+  if (wash.length) mkChip('wash', 'Wäsche', wash.length);
+  for (const id of CAT_PICK_ORDER) { const n = itemsOf(id).length; if (n || state.filter === id) mkChip(id, catById(id).name, n); }
+  filter.scrollLeft = keep;
+  $('#closetTools').hidden = !state.items.length;
+  $('#closetSort').value = state.sort;
+  $('#washDone').hidden = state.filter !== 'wash';
 
+  const q = state.search.trim().toLowerCase();
+  const old = (i) => { const d = lastWorn(i); return d === null ? 1e6 : d; };
+  const cmp = {
+    art: (a, b) => CAT_PICK_ORDER.indexOf(a.cat) - CAT_PICK_ORDER.indexOf(b.cat) || b.created - a.created,
+    neu: (a, b) => b.created - a.created,
+    lange: (a, b) => old(b) - old(a) || a.created - b.created,
+    oft: (a, b) => (b.worn || []).length - (a.worn || []).length || b.created - a.created,
+  };
+  const list = state.items
+    .filter((i) => state.filter === 'alle' || (state.filter === 'wash' ? i.wash : i.cat === state.filter))
+    .filter((i) => !q || [i.name, catById(i.cat).name, colorOf(i)].join(' ').toLowerCase().includes(q))
+    .sort(cmp[state.sort] || cmp.art);
   const grid = $('#closetGrid');
   grid.textContent = '';
-  const order = CAT_PICK_ORDER;
-  const list = state.items
-    .filter((i) => state.filter === 'alle' || i.cat === state.filter)
-    .sort((a, b) => order.indexOf(a.cat) - order.indexOf(b.cat) || b.created - a.created);
   $('#closetEmpty').hidden = list.length > 0;
+  $('#closetEmptyText').textContent = q ? 'Nichts gefunden für „' + state.search.trim() + '“.' : 'Hier ist noch nichts.';
   for (const item of list) {
-    const t = document.createElement('button');
-    t.className = 'tile' + (item.cutout ? ' is-cut' : '');
-    const img = document.createElement('img'); img.src = imgUrl(item); img.alt = ''; img.loading = 'lazy';
-    t.appendChild(img);
-    const info = document.createElement('div'); info.className = 'tile-info';
-    if (item.color) {
-      const d = document.createElement('span'); d.className = 'dot'; d.style.background = colorHex(item.color) || '#888';
-      info.appendChild(d);
-    }
-    const n = document.createElement('span'); n.textContent = item.name || catById(item.cat).one; info.appendChild(n);
+    const t = el('button', 'tile' + (item.cutout ? ' is-cut' : '') + (item.wash ? ' is-wash' : ''));
+    const pic = el('span', 'tile-pic');
+    const img = el('img'); img.src = imgUrl(item); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+    pic.appendChild(img);
+    if (item.wash) pic.appendChild(el('small', '', 'In der Wäsche'));
+    t.appendChild(pic);
+    const info = el('span', 'tile-info'), n = el('span', 'tile-name');
+    const farbe = colorOf(item);
+    if (farbe) { const d = el('i', 'dot'); d.style.background = colorHex(farbe) || '#888'; n.appendChild(d); }
+    n.appendChild(el('b', '', item.name || catById(item.cat).one)); info.appendChild(n);
+    const d = lastWorn(item);
+    info.appendChild(el('small', '', d === null ? 'Noch nicht getragen' : 'Getragen: ' + vorTagen(d)));
     t.appendChild(info);
     t.addEventListener('click', () => openItemSheet(item));
     grid.appendChild(t);
   }
 }
+$('#closetSearch').addEventListener('input', (e) => { state.search = e.target.value; renderCloset(); });
+$('#closetSort').addEventListener('change', (e) => { state.sort = e.target.value; localStorage.setItem('sort', state.sort); renderCloset(); });
+$('#washDone').addEventListener('click', async () => {
+  const list = state.items.filter((i) => i.wash);
+  for (const it of list) { it.wash = false; await DB.put('items', it); }
+  state.filter = 'alle'; renderCloset();
+  toast(list.length === 1 ? '1 Teil ist wieder sauber' : list.length + ' Teile sind wieder sauber');
+});
 
-/* ---------- Gespeicherte Outfits ---------- */
+/* ---------- Gespeicherte Outfits und Woche ---------- */
+function outfitOn(day) { return state.outfits.find((o) => (o.plan || []).includes(day)); }
+async function planOutfit(o, day) { // pro Tag höchstens ein Outfit; vergangene Tage fallen weg
+  const today = iso();
+  for (const x of state.outfits) {
+    const before = x.plan || [], plan = before.filter((d) => d !== day && d >= today);
+    if (x === o) plan.push(day);
+    if (plan.length !== before.length || x === o) { x.plan = plan; await DB.put('outfits', x); }
+  }
+}
+const lookImg = (o) => { const i = el('img'); i.alt = ''; savedLook(o).then((u) => { if (u) i.src = u; }); return i; };
+function dayName(n) { return n === 0 ? 'Heute' : n === 1 ? 'Morgen' : dayPlus(n).toLocaleDateString('de-DE', { weekday: 'long' }); }
+
 function renderSaved() {
-  const box = $('#savedList');
-  box.textContent = '';
   const list = state.outfits.slice().sort((a, b) => b.created - a.created);
   $('#savedEmpty').hidden = list.length > 0;
+  $('#weekBox').hidden = !list.length;
+  const week = $('#week'); week.textContent = '';
+  for (let n = 0; n < 7; n++) {
+    const day = iso(dayPlus(n)), o = outfitOn(day);
+    const b = el('button', 'day' + (o ? ' has' : '')); b.type = 'button';
+    b.setAttribute('aria-label', dayName(n) + ': ' + (o ? o.name : 'noch nichts geplant'));
+    const pic = el('span', 'day-pic');
+    if (o) pic.appendChild(lookImg(o)); else pic.innerHTML = ICON_PLUS;
+    b.appendChild(pic);
+    b.appendChild(el('span', 'day-name', n < 2 ? dayName(n) : dayPlus(n).toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '')));
+    b.addEventListener('click', () => openDay(n));
+    week.appendChild(b);
+  }
+  const box = $('#savedList'); box.textContent = '';
   for (const o of list) {
-    const items = CATS.map((c) => o.items[c.id]).filter(Boolean)
-      .map((id) => state.items.find((i) => i.id === id)).filter(Boolean);
-    const card = document.createElement('div');
-    card.className = 'saved-card';
-    const col = document.createElement('button');
-    col.className = 'saved-look';
-    col.setAttribute('aria-label', 'Outfit anziehen');
-    const look = document.createElement('img'); look.alt = '';
-    col.appendChild(look);
-    savedLook(o).then((url) => { if (url) look.src = url; });
-    col.addEventListener('click', () => loadOutfit(o));
-    card.appendChild(col);
-    const meta = document.createElement('div'); meta.className = 'saved-meta';
-    const txt = document.createElement('div');
-    const b = document.createElement('b'); b.textContent = o.name; txt.appendChild(b);
-    const sm = document.createElement('small');
-    sm.textContent = items.length + (items.length === 1 ? ' Teil · ' : ' Teile · ') + new Date(o.created).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' });
-    txt.appendChild(sm);
-    meta.appendChild(txt);
-    const del = document.createElement('button'); del.className = 'saved-del'; del.innerHTML = ICON_TRASH; del.setAttribute('aria-label', 'Outfit löschen');
-    del.addEventListener('click', () => confirmAction('„' + o.name + '“ löschen?', async () => {
-      await DB.del('outfits', o.id);
-      state.outfits = state.outfits.filter((x) => x.id !== o.id);
-      renderSaved(); toast('Outfit gelöscht');
-    }));
-    meta.appendChild(del);
+    const card = el('button', 'saved-card'); card.type = 'button';
+    card.appendChild(lookImg(o));
+    const meta = el('span', 'saved-meta');
+    meta.appendChild(el('b', '', o.name));
+    const n = CATS.filter((c) => itemById(o.items[c.id])).length;
+    meta.appendChild(el('small', '', n + (n === 1 ? ' Teil' : ' Teile')));
     card.appendChild(meta);
+    card.addEventListener('click', () => openOutfit(o));
     box.appendChild(card);
   }
 }
 
+let dayIndex = 0;
+function openDay(n) {
+  dayIndex = n;
+  const now = outfitOn(iso(dayPlus(n))), box = $('#dayList');
+  $('#dayTitle').textContent = dayName(n);
+  box.textContent = '';
+  for (const o of state.outfits.slice().sort((a, b) => b.created - a.created)) {
+    const b = el('button', 'saved-card' + (o === now ? ' is-on' : '')); b.type = 'button';
+    b.appendChild(lookImg(o)); const m = el('span', 'saved-meta'); m.appendChild(el('b', '', o.name)); b.appendChild(m);
+    b.addEventListener('click', async () => { await planOutfit(o, iso(dayPlus(dayIndex))); closeSheet($('#daySheet')); renderSaved(); toast(o.name + ' ist für ' + dayName(dayIndex) + ' geplant'); });
+    box.appendChild(b);
+  }
+  $('#dayClear').hidden = !now;
+  openSheet('#daySheet');
+}
+$('#dayClear').addEventListener('click', async () => { await planOutfit(null, iso(dayPlus(dayIndex))); closeSheet($('#daySheet')); renderSaved(); });
+
+let openO = null;
+async function openOutfit(o) {
+  openO = o;
+  $('#oName').value = o.name;
+  const img = $('#oImg'); img.removeAttribute('src');
+  openSheet('#oSheet');
+  const u = await savedLook(o); if (u && openO === o) img.src = u;
+}
+async function saveOName() {
+  const name = $('#oName').value.trim();
+  if (openO && name && name !== openO.name) { openO.name = name; await DB.put('outfits', openO); if (state.view === 'saved') renderSaved(); }
+}
+$('#oName').addEventListener('change', saveOName);
+$('#oForm').addEventListener('submit', (e) => { e.preventDefault(); $('#oName').blur(); });
+$('#oWear').addEventListener('click', () => { closeSheet($('#oSheet')); loadOutfit(openO); });
+$('#oShare').addEventListener('click', () => { closeSheet($('#oSheet')); showLook(openO.items, openO.name); });
+$('#oDelete').addEventListener('click', () => {
+  const o = openO;
+  confirmAction('„' + o.name + '“ löschen?', async () => {
+    await DB.del('outfits', o.id);
+    state.outfits = state.outfits.filter((x) => x.id !== o.id);
+    closeSheet($('#oSheet')); renderSaved(); toast('Outfit gelöscht');
+  });
+});
+
 // Outfit-Bilder für die Übersicht (zwischengespeichert)
 const lookCache = new Map();
-async function savedLook(o) {
-  const key = Object.values(o.items).map((id) => {
-    const it = state.items.find((i) => i.id === id);
-    return it ? id + ':' + (it.updated || 0) : '-';
-  }).join('|');
+function savedLook(o) {
+  const key = Object.values(o.items).map((id) => { const it = itemById(id); return it ? id + ':' + (it.updated || 0) : '-'; }).join('|');
   const c = lookCache.get(o.id);
-  if (c && c.key === key) return c.url;
-  try {
-    const canvas = await composeOutfit(o.items, { width: 480 });
-    const url = URL.createObjectURL(await canvasBlob(canvas, 'image/jpeg', 0.85));
-    if (c) URL.revokeObjectURL(c.url);
-    lookCache.set(o.id, { key, url });
-    return url;
-  } catch (e) { console.error(e); return ''; }
+  if (c && c.key === key) return c.job;
+  if (c) c.job.then((u) => u && URL.revokeObjectURL(u));
+  const job = composeOutfit(o.items, { width: 480 }).then((cv) => canvasBlob(cv, 'image/jpeg', 0.85)).then((b) => URL.createObjectURL(b)).catch((e) => { console.error(e); lookCache.delete(o.id); return ''; });
+  lookCache.set(o.id, { key, job });
+  return job;
 }
 
-function loadOutfit(o) {
+function loadOutfit(o, quiet) {
+  if (state.items.length) rememberOutfit();
   let missing = 0;
+  state.lock = {};
   for (const cat of CATS) {
-    const id = o.items[cat.id];
-    if (!id) { state.rowsOn[cat.id] = false; continue; }
-    const list = itemsOf(cat.id);
-    const idx = list.findIndex((i) => i.id === id);
-    if (idx < 0) { missing++; state.rowsOn[cat.id] = false; continue; }
-    state.rowsOn[cat.id] = true;
-    state.current[cat.id] = idx;
+    const id = o.items[cat.id], it = id && itemById(id);
+    if (id && !it) missing++;
+    if (itemsOf(cat.id).length) state.rowsOn[cat.id] = !!it;
+    if (it) state.pick[cat.id] = id;
   }
-  saveRowsOn();
+  savePick(); note(o.name);
+  if (quiet) return;
   showView('outfit');
   if (missing) toast(missing === 1 ? '1 Teil aus diesem Outfit wurde gelöscht.' : missing + ' Teile aus diesem Outfit wurden gelöscht.');
 }
 
-/* ---------- Sheets ---------- */
-function openSheet(id) { $(id).hidden = false; }
-function closeSheet(el) { el.hidden = true; }
+/* ---------- Fenster von unten ---------- */
+let sheetBack = null;
+function openSheet(id) {
+  if (!document.querySelector('.sheet:not([hidden])')) sheetBack = document.activeElement;
+  $(id).hidden = false;
+  const p = $(id).querySelector('.sheet-panel'); p.scrollTop = 0; p.tabIndex = -1; p.focus({ preventScroll: true });
+}
+function closeSheet(s) {
+  if (s.hidden) return;
+  s.hidden = true;
+  if (s.id === 'itemSheet') { cutJob++; state.queue = []; state.queueTotal = 0; }
+  if (s.id === 'oSheet') saveOName();
+  if (!document.querySelector('.sheet:not([hidden])') && sheetBack && sheetBack.isConnected) sheetBack.focus({ preventScroll: true });
+}
 document.addEventListener('click', (e) => {
   const c = e.target.closest('[data-close]');
   if (c) closeSheet(c.closest('.sheet'));
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const open = [...document.querySelectorAll('.sheet:not([hidden])')].pop();
+  if (open) closeSheet(open);
+});
+// Am Griff nach unten ziehen schließt das Fenster
+document.querySelectorAll('.sheet-handle').forEach((h) => {
+  const panel = h.parentElement; let y0 = null;
+  h.addEventListener('pointerdown', (e) => { y0 = e.clientY; h.setPointerCapture(e.pointerId); });
+  h.addEventListener('pointermove', (e) => { if (y0 !== null) panel.style.transform = 'translateY(' + Math.max(0, e.clientY - y0) + 'px)'; });
+  const end = (e) => { if (y0 === null) return; const d = e.clientY - y0; y0 = null; panel.style.transform = ''; if (e.type === 'pointerup' && d > 90) closeSheet(h.closest('.sheet')); };
+  h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
 });
 
 let confirmFn = null;
@@ -404,18 +799,28 @@ function openItemSheet(item, presetCat) {
     useCut: item ? !!item.cutout : wantsCut(),
     changed: false,
     busy: false,
-    cat: item ? item.cat : (presetCat || (state.view === 'closet' && state.filter !== 'alle' ? state.filter : lastCat)),
+    cat: item ? item.cat : (presetCat || (state.view === 'closet' && catById(state.filter) ? state.filter : lastCat)),
     color: item ? item.color || '' : '',
+    colorAuto: !item,                                // Farbe darf noch automatisch gesetzt werden
+    wann: item ? item.wann || '' : '',
   };
   cutJob++;
-  $('#itemSheetTitle').textContent = item ? 'Teil bearbeiten' : 'Neues Teil';
+  $('#itemSheetTitle').textContent = item ? 'Teil bearbeiten' : state.queueTotal > 1 ? 'Teil ' + (state.queueTotal - state.queue.length) + ' von ' + state.queueTotal : 'Neues Teil';
   $('#nameInput').value = item ? item.name || '' : '';
   $('#deleteItemBtn').hidden = !item;
-  $('#photoInput').value = '';
+  $('#itemMore').hidden = !item;
+  if (item) {
+    const n = (item.worn || []).length, d = lastWorn(item);
+    $('#wornInfo').textContent = n ? n + '-mal getragen, zuletzt ' + vorTagen(d) : 'Noch nicht getragen';
+    $('#washToggle').checked = !!item.wash;
+  }
+  $('#photoInput').value = ''; $('#photoInput').multiple = !item;
+  $('#photoHint').innerHTML = ICON_CAMERA + '<br>Foto aufnehmen oder auswählen' + (item ? '' : '<br><small>Auch mehrere auf einmal</small>');
   $('#cutToggle').checked = state.draft.useCut;
+  $('#photoPick').classList.remove('is-working');
   showDraftPhoto();
   setCutStatus('');
-  renderCatChips(); renderColorChips();
+  renderCatChips(); renderColorChips(); renderWann();
   openSheet('#itemSheet');
 }
 
@@ -425,7 +830,7 @@ function showDraftPhoto() {
   if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ''; }
   if (blob) previewUrl = URL.createObjectURL(blob);
   setPreview(previewUrl, d.useCut && !!d.cut);
-  $('#cutRow').hidden = !d.orig;
+  $('#cutRow').hidden = $('#rotateBtn').hidden = !d.orig;
 }
 
 function setPreview(src, isCut) {
@@ -441,8 +846,9 @@ function setCutStatus(text, busy) {
   $('#cutStatus').textContent = text || 'Lässt das Teil alleine dastehen';
   $('#cutRow').classList.toggle('is-busy', !!busy);
   $('#saveItemBtn').disabled = !!busy;
-  $('#saveItemBtn').textContent = busy ? 'Einen Moment …' : 'Speichern';
+  $('#saveItemBtn').textContent = busy ? 'Einen Moment …' : saveLabel();
 }
+function saveLabel() { return state.queue.length ? 'Speichern und weiter' : 'Speichern'; }
 
 // Startet das Freistellen für das aktuelle Foto (falls gewünscht und noch nicht gemacht)
 async function runCut() {
@@ -460,7 +866,7 @@ async function runCut() {
     });
     localStorage.setItem('bgrLoaded', '1');
     if (job !== cutJob) return;
-    d.cut = cut; d.changed = true;
+    d.cut = cut; d.changed = true; guessColor(d);
     setCutStatus('Fertig – Hintergrund entfernt ✓');
   } catch (err) {
     console.error(err);
@@ -468,7 +874,7 @@ async function runCut() {
     d.useCut = false; $('#cutToggle').checked = false;
     setCutStatus('Hat nicht geklappt – Original wird benutzt');
   } finally {
-    if (job === cutJob) { d.busy = false; $('#photoPick').classList.remove('is-working'); $('#saveItemBtn').disabled = false; $('#saveItemBtn').textContent = 'Speichern'; }
+    if (job === cutJob) { d.busy = false; $('#photoPick').classList.remove('is-working'); $('#saveItemBtn').disabled = false; $('#saveItemBtn').textContent = saveLabel(); }
     if (job === cutJob) showDraftPhoto();
   }
 }
@@ -480,15 +886,51 @@ $('#cutToggle').addEventListener('change', (e) => {
   if (d.useCut) runCut(); else { cutJob++; d.busy = false; $('#photoPick').classList.remove('is-working'); setCutStatus(''); showDraftPhoto(); }
 });
 
+// Farbe vorschlagen, solange noch keine von Hand gewählt wurde
+async function guessColor(d) {
+  if (!d.colorAuto) return;
+  try {
+    const c = await dominantColor(d.useCut && d.cut ? d.cut : d.orig, !!(d.useCut && d.cut));
+    if (d !== state.draft || !d.colorAuto) return;
+    d.color = c; renderColorChips();
+  } catch (e) { console.warn(e); }
+}
+
+$('#rotateBtn').addEventListener('click', async () => {
+  const d = state.draft;
+  if (!d.orig || d.busy) return;
+  try {
+    d.orig = await rotated(d.orig, 'image/jpeg');
+    if (d.cut) d.cut = await rotated(d.cut, 'image/png');
+    d.changed = true; showDraftPhoto();
+  } catch (e) { console.error(e); toast('Drehen hat nicht geklappt.'); }
+});
+async function rotated(blob, type) {
+  const img = await loadImage(blob);
+  try {
+    const c = document.createElement('canvas'); c.width = img.naturalHeight; c.height = img.naturalWidth;
+    const ctx = c.getContext('2d'); ctx.translate(c.width, 0); ctx.rotate(Math.PI / 2); ctx.drawImage(img, 0, 0);
+    return await canvasBlob(c, type, 0.9);
+  } finally { freeImage(img); }
+}
+
 function renderCatChips() {
   const box = $('#catChips');
   box.textContent = '';
   for (const id of CAT_PICK_ORDER) {
-    const c = document.createElement('button');
-    c.type = 'button';
-    c.className = 'chip' + (state.draft.cat === id ? ' is-on' : '');
-    c.textContent = catById(id).name;
+    const c = el('button', 'chip' + (state.draft.cat === id ? ' is-on' : ''), catById(id).name);
+    c.type = 'button'; c.setAttribute('aria-pressed', state.draft.cat === id);
     c.addEventListener('click', () => { state.draft.cat = id; renderCatChips(); });
+    box.appendChild(c);
+  }
+}
+function renderWann() {
+  const box = $('#wannChips');
+  box.textContent = '';
+  for (const [id, name] of WANN) {
+    const c = el('button', 'chip' + (state.draft.wann === id ? ' is-on' : ''), name);
+    c.type = 'button'; c.setAttribute('aria-pressed', state.draft.wann === id);
+    c.addEventListener('click', () => { state.draft.wann = id; renderWann(); });
     box.appendChild(c);
   }
 }
@@ -500,7 +942,7 @@ function renderColorChips() {
   none.type = 'button';
   none.className = 'color none' + (!state.draft.color ? ' is-on' : '');
   none.textContent = '∅'; none.title = 'Keine Farbe'; none.setAttribute('aria-label', 'Keine Farbe');
-  none.addEventListener('click', () => { state.draft.color = ''; renderColorChips(); });
+  none.addEventListener('click', () => { state.draft.color = ''; state.draft.colorAuto = false; renderColorChips(); });
   box.appendChild(none);
   for (const [name, hex] of COLORS) {
     const c = document.createElement('button');
@@ -508,7 +950,7 @@ function renderColorChips() {
     c.className = 'color' + (state.draft.color === name ? ' is-on' : '');
     c.style.background = hex;
     c.title = name; c.setAttribute('aria-label', name);
-    c.addEventListener('click', () => { state.draft.color = name; renderColorChips(); });
+    c.addEventListener('click', () => { state.draft.color = name; state.draft.colorAuto = false; renderColorChips(); });
     box.appendChild(c);
   }
 }
@@ -590,9 +1032,7 @@ async function trimAlpha(blob) {
   }
 }
 
-$('#photoInput').addEventListener('change', async (e) => {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
+async function takePhoto(file) {
   const d = state.draft;
   $('#photoHint').innerHTML = '<span class="spinner"></span><br>Foto wird vorbereitet …';
   try {
@@ -600,13 +1040,22 @@ $('#photoInput').addEventListener('change', async (e) => {
     d.cut = null; d.changed = true; d.busy = false;
     cutJob++;
     showDraftPhoto();
+    if (!d.useCut) guessColor(d);
     runCut();
   } catch (err) {
     console.error(err);
     toast('Dieses Foto konnte nicht gelesen werden.');
-  } finally {
     $('#photoHint').innerHTML = ICON_CAMERA + '<br>Foto aufnehmen oder auswählen';
   }
+}
+$('#photoInput').addEventListener('change', (e) => {
+  const files = [...(e.target.files || [])];
+  if (!files.length) return;
+  if (!state.editing && files.length > 1) {
+    state.queueTotal = files.length; state.queue = files.slice(1);
+    $('#itemSheetTitle').textContent = 'Teil 1 von ' + files.length;
+  }
+  takePhoto(files[0]);
 });
 
 $('#itemForm').addEventListener('submit', async (e) => {
@@ -614,13 +1063,15 @@ $('#itemForm').addEventListener('submit', async (e) => {
   const d = state.draft;
   const editing = state.editing;
   if (d.busy) return;
-  if (!d.orig) { toast('Bitte zuerst ein Foto auswählen.'); return; }
-  if (!d.cat) { toast('Bitte eine Kategorie wählen.'); return; }
+  if (!d.orig) { toast('Wähl zuerst ein Foto aus.'); return; }
+  if (!d.cat) { toast('Wähl noch eine Kategorie aus.'); return; }
   const now = Date.now();
   const item = editing ? Object.assign({}, editing) : { id: uid(), created: now };
   item.cat = d.cat;
   item.name = $('#nameInput').value.trim();
   item.color = d.color;
+  item.wann = d.wann;
+  if (editing) item.wash = $('#washToggle').checked;
   item.orig = d.orig;
   item.cut = d.cut || null;
   item.cutout = !!(d.useCut && d.cut);
@@ -630,20 +1081,33 @@ $('#itemForm').addEventListener('submit', async (e) => {
     await DB.put('items', item);
   } catch (err) {
     console.error(err);
-    toast('Speichern hat nicht geklappt – ist der Speicher voll?');
+    toast('Speichern hat nicht geklappt. Ist der Speicher voll?');
     return;
   }
   const i = state.items.findIndex((x) => x.id === item.id);
   if (i >= 0) state.items[i] = item; else state.items.push(item);
   if (!editing) {
     lastCat = d.cat; localStorage.setItem('lastCat', lastCat);
-    state.current[d.cat] = 0; // neues Teil steht vorne in der Reihe
-    state.rowsOn[d.cat] = true; saveRowsOn();
+    state.pick[d.cat] = item.id; state.rowsOn[d.cat] = true; state.cat = d.cat; savePick();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  }
+  toast(editing ? 'Gespeichert' : catById(d.cat).one + ' hinzugefügt');
+  if (!editing && state.queue.length) { // nächstes Foto aus der Auswahl
+    const next = state.queue.shift();
+    openItemSheet(null, d.cat);
+    takePhoto(next);
+    return;
   }
   closeSheet($('#itemSheet'));
   render();
-  toast(editing ? 'Gespeichert' : catById(d.cat).one + ' hinzugefügt');
+});
+
+$('#itemOutfit').addEventListener('click', () => {
+  const it = state.editing;
+  closeSheet($('#itemSheet'));
+  state.lock = { [it.cat]: true }; state.pick[it.cat] = it.id; state.rowsOn[it.cat] = true; state.cat = it.cat;
+  showView('outfit');
+  suggest();
 });
 
 $('#deleteItemBtn').addEventListener('click', () => {
@@ -660,33 +1124,10 @@ $('#deleteItemBtn').addEventListener('click', () => {
 });
 
 /* ---------- Outfit als ein Bild ---------- */
-const TOPS = ['jacke', 'pullover', 'tshirt'];
-
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-}
-
-// Zeichnet ein Teil passend in eine Box (zentriert), freigestellte Teile mit Schatten
-function drawPiece(ctx, img, cut, bx, by, bw, bh, alignBottom) {
-  if (!cut) { bx += bw * 0.1; by += bh * 0.1; bw *= 0.8; bh *= 0.8; } // Fotos mit Hintergrund etwas kleiner
-  const f = Math.min(bw / img.naturalWidth, bh / img.naturalHeight);
-  const w = img.naturalWidth * f, h = img.naturalHeight * f;
-  const x = bx + (bw - w) / 2;
-  const y = alignBottom ? by + bh - h : by + (bh - h) / 2;
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 16;
-  if (cut) {
-    ctx.drawImage(img, x, y, w, h);
-  } else {
-    roundRect(ctx, x, y, w, h, 34);
-    ctx.fillStyle = '#0b1511'; ctx.fill();
-    ctx.shadowColor = 'transparent';
-    ctx.clip();
-    ctx.drawImage(img, x, y, w, h);
-  }
-  ctx.restore();
 }
 
 let plantsPromise = null;
@@ -700,77 +1141,49 @@ function plantImages() {
   return plantsPromise;
 }
 
-// Baut aus den gewählten Teilen ein Bild: Oberteile oben, Hose darunter, Schuhe unten – leicht überlappend
+// Zeichnet ein Outfit so, wie es auf der Bühne liegt
 async function composeOutfit(pick, opts) {
-  const W = (opts && opts.width) || 1080, H = Math.round(W * 1.25);
-  const s = W / 1080;
+  const W = (opts && opts.width) || 1080, H = Math.round(W * 1.25), s = W / 1080;
   const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
-
-  // Hintergrund: Schwarz mit grünem Leuchten
-  let g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#07110d'); g.addColorStop(1, '#030605');
+  const g = ctx.createRadialGradient(W / 2, H * 0.4, 0, W / 2, H * 0.4, H * 0.75);
+  g.addColorStop(0, '#7b9081'); g.addColorStop(0.55, '#5f7567'); g.addColorStop(1, '#3a4b41');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  const glow = (x, y, r, a) => {
-    const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, 'rgba(44,110,80,' + a + ')'); rg.addColorStop(1, 'rgba(44,110,80,0)');
-    ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
-  };
-  glow(W * 0.15, H * 0.05, W * 0.9, 0.3);
-  glow(W * 0.95, H * 0.75, W * 0.8, 0.2);
   try {
-    const pw = W * 0.62;
-    const pl = await plantImages();
-    ctx.drawImage(pl.tl, -pw * 0.12, -pw * 0.08, pw, pw);
-    ctx.drawImage(pl.tr, W - pw * 0.88, -pw * 0.06, pw, pw);
-    ctx.drawImage(pl.bl, -pw * 0.14, H - pw * 0.9, pw, pw);
-    ctx.drawImage(pl.br, W - pw * 0.86, H - pw * 0.88, pw, pw);
-  } catch (e) { /* ohne Pflanzen weiter */ }
+    const pw = W * 0.5, pl = await plantImages();
+    ctx.globalAlpha = 0.8;
+    ctx.drawImage(pl.tr, W - pw * 0.8, -pw * 0.16, pw, pw);
+    ctx.drawImage(pl.bl, -pw * 0.2, H - pw * 0.84, pw, pw);
+    ctx.globalAlpha = 1;
+  } catch (e) { ctx.globalAlpha = 1; }
 
-  const items = {};
-  for (const id of Object.keys(pick)) {
-    const it = state.items.find((i) => i.id === pick[id]);
-    if (it) items[id] = it;
-  }
-  const tops = TOPS.filter((c) => items[c]);
-  const sections = [];
-  if (tops.length) sections.push({ kind: 'tops', w: 1.0 });
-  if (items.hose) sections.push({ kind: 'hose', w: 1.0 });
-  if (items.schuhe) sections.push({ kind: 'schuhe', w: 0.42 });
-
-  const top = 120 * s, bottom = 60 * s, ov = sections.length > 1 ? 0.14 : 0;
-  const total = sections.reduce((a, b) => a + b.w, 0) - ov * (sections.length - 1);
-  const unit = (H - top - bottom) / Math.max(total, 0.5);
-  let y = top;
-  for (const sec of sections) { sec.y = y; sec.h = sec.w * unit; y += (sec.w - ov) * unit; }
-
-  const imgs = {};
+  const items = {}, imgs = {};
+  for (const c of CATS) { const it = itemById(pick[c.id]); if (it) items[c.id] = it; }
   try {
-    for (const c of Object.keys(items)) imgs[c] = await loadImage(items[c].blob);
-    const sec = (k) => sections.find((x) => x.kind === k);
-    // Reihenfolge: Hose, Schuhe, dann Oberteile darüber
-    if (items.hose) { const q = sec('hose'); drawPiece(ctx, imgs.hose, items.hose.cutout, W * 0.2, q.y, W * 0.6, q.h, false); }
-    if (items.schuhe) { const q = sec('schuhe'); drawPiece(ctx, imgs.schuhe, items.schuhe.cutout, W * 0.22, q.y, W * 0.56, q.h, true); }
-    if (tops.length) {
-      const q = sec('tops');
-      const n = tops.length;
-      const bw = W * (n === 1 ? 0.72 : n === 2 ? 0.6 : 0.52);
-      const centers = n === 1 ? [0.5] : n === 2 ? [0.4, 0.6] : [0.33, 0.5, 0.67];
-      tops.forEach((c, i) => drawPiece(ctx, imgs[c], items[c].cutout, W * centers[i] - bw / 2, q.y, bw, q.h, false));
+    for (const c of Object.keys(items)) {
+      imgs[c] = await loadImage(items[c].blob);
+      ratio.set(items[c].id + ':' + (items[c].updated || 0), imgs[c].naturalWidth / imgs[c].naturalHeight);
     }
-  } finally {
-    Object.values(imgs).forEach(freeImage);
-  }
-
-  // Beschriftung
-  ctx.fillStyle = '#4cc794';
-  ctx.font = '700 ' + Math.round(26 * s) + 'px -apple-system, "SF Pro Text", Inter, sans-serif';
-  ctx.fillText('OUTFIT', 60 * s, 72 * s);
-  if (opts && opts.name) {
-    ctx.fillStyle = '#eef5f1';
-    ctx.font = '800 ' + Math.round(40 * s) + 'px -apple-system, "SF Pro Display", Inter, sans-serif';
-    ctx.fillText(opts.name, 60 * s + ctx.measureText('OUTFIT').width + 150 * s, 74 * s);
-  }
+    const name = opts && opts.name, pad = 56 * s, foot = name ? 96 * s : 0, bw = W - 2 * pad, bh = H - 2 * pad - foot;
+    for (const b of layout(items, bh / bw).sort((p, q) => p.z - q.z)) {
+      const x = pad + b.x * bw, y = pad + b.y * bw, w = b.w * bw, h = b.h * bw;
+      ctx.save();
+      ctx.shadowColor = 'rgba(8,18,12,0.45)'; ctx.shadowBlur = 34 * s; ctx.shadowOffsetY = 14 * s;
+      if (!items[b.cat].cutout) {
+        roundRect(ctx, x, y, w, h, 30 * s); ctx.fillStyle = '#2b3a31'; ctx.fill();
+        ctx.shadowColor = 'transparent'; ctx.clip();
+      }
+      ctx.drawImage(imgs[b.cat], x, y, w, h);
+      ctx.restore();
+    }
+    if (name) {
+      ctx.fillStyle = '#f3f6f2'; ctx.textAlign = 'center';
+      let px = 54 * s;
+      const font = () => { ctx.font = '700 ' + Math.round(px) + 'px Archivo, sans-serif'; };
+      font(); while (ctx.measureText(name).width > W - 2 * pad && px > 20 * s) { px -= 2 * s; font(); }
+      ctx.fillText(name, W / 2, H - 56 * s);
+    }
+  } finally { Object.values(imgs).forEach(freeImage); }
   return canvas;
 }
 
@@ -796,7 +1209,7 @@ async function showLook(pick, name) {
 
 $('#lookBtn').addEventListener('click', () => {
   const pick = currentOutfit();
-  if (!Object.keys(pick).length) { toast('Schalte mindestens eine Reihe mit Kleidung an.'); return; }
+  if (!Object.keys(pick).length) { toast('Wähl zuerst mindestens ein Teil aus.'); return; }
   showLook(pick);
 });
 
@@ -813,19 +1226,20 @@ $('#lookShare').addEventListener('click', async () => {
 });
 
 /* ---------- Outfit speichern ---------- */
+let previewLook = '';
 $('#saveOutfitBtn').addEventListener('click', async () => {
   const pick = currentOutfit();
-  if (!Object.keys(pick).length) { toast('Schalte mindestens eine Reihe mit Kleidung an.'); return; }
+  if (!Object.keys(pick).length) { toast('Wähl zuerst mindestens ein Teil aus.'); return; }
   const prev = $('#outfitPreview');
   prev.textContent = '';
   $('#outfitName').value = '';
   openSheet('#outfitSheet');
   try {
     const canvas = await composeOutfit(pick, { width: 540 });
-    const img = document.createElement('img');
-    img.src = URL.createObjectURL(await canvasBlob(canvas, 'image/jpeg', 0.88));
-    img.alt = 'Vorschau';
-    prev.appendChild(img);
+    if (previewLook) URL.revokeObjectURL(previewLook);
+    previewLook = URL.createObjectURL(await canvasBlob(canvas, 'image/jpeg', 0.88));
+    const img = el('img'); img.src = previewLook; img.alt = 'Vorschau';
+    prev.replaceChildren(img);
   } catch (err) { console.error(err); }
 });
 
@@ -835,22 +1249,28 @@ $('#outfitForm').addEventListener('submit', async (e) => {
   const name = $('#outfitName').value.trim() ||
     'Outfit vom ' + new Date().toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
   const o = { id: uid(), name, items: pick, created: Date.now() };
-  await DB.put('outfits', o);
+  try { await DB.put('outfits', o); } catch (err) { console.error(err); toast('Speichern hat nicht geklappt. Ist der Speicher voll?'); return; }
   state.outfits.push(o);
   closeSheet($('#outfitSheet'));
   toast('Outfit gespeichert');
 });
 
-$('#randomBtn').addEventListener('click', randomOutfit);
-
-/* ---------- Menü: Sicherung ---------- */
+/* ---------- Mehr: Sicherung ---------- */
+function backupDue() { // ab 5 Teilen, wenn seit 30 Tagen nichts gesichert wurde
+  if (state.items.length < 5) return false;
+  const last = Number(localStorage.getItem('lastBackup')) || 0;
+  return Date.now() - last > 30 * 864e5 && state.items.some((i) => (i.updated || i.created) > last);
+}
 async function openMenu() {
   openSheet('#menuSheet');
-  let txt = state.items.length + ' Teile · ' + state.outfits.length + ' Outfits';
+  resetExport();
+  const last = Number(localStorage.getItem('lastBackup'));
+  $('#backupInfo').textContent = last ? 'Letzte Sicherung: ' + vorTagen(daysSince(iso(new Date(last)))) : 'Du hast noch keine Sicherung gemacht.';
+  let txt = state.items.length + ' Teile, ' + state.outfits.length + ' Outfits';
   try {
     if (navigator.storage && navigator.storage.estimate) {
       const est = await navigator.storage.estimate();
-      txt += ' · ' + (est.usage / 1048576).toFixed(1).replace('.', ',') + ' MB belegt';
+      txt += ', ' + (est.usage / 1048576).toFixed(0) + ' MB belegt';
     }
   } catch (e) { /* egal */ }
   $('#storageInfo').textContent = txt;
@@ -866,25 +1286,46 @@ function blobToDataUrl(blob) {
 }
 
 const BLOB_KEYS = ['blob', 'orig', 'cut'];
+let exportFile = null;
+function resetExport() { exportFile = null; $('#exportBtn').textContent = 'Sicherung erstellen'; $('#exportBtn').disabled = false; }
 
+// Zwei Schritte, weil iPhone und iPad das Teilen-Menü nur direkt nach einem Tippen öffnen
 $('#exportBtn').addEventListener('click', async () => {
-  const items = [];
-  for (const it of state.items) {
-    const copy = Object.assign({}, it);
-    for (const k of BLOB_KEYS) {
-      delete copy[k];
-      if (it[k] instanceof Blob) copy[k + 'Data'] = await blobToDataUrl(it[k]);
-    }
-    items.push(copy);
+  const btn = $('#exportBtn');
+  if (exportFile) {
+    if (navigator.canShare && navigator.canShare({ files: [exportFile] })) {
+      try { await navigator.share({ files: [exportFile] }); } catch (e) { if (e.name === 'AbortError') return; download(exportFile); }
+    } else download(exportFile);
+    localStorage.setItem('lastBackup', Date.now());
+    $('#backupInfo').textContent = 'Letzte Sicherung: heute';
+    resetExport(); render();
+    return;
   }
-  const data = JSON.stringify({ app: 'kleiderschrank', version: 2, exported: Date.now(), items, outfits: state.outfits });
-  const blob = new Blob([data], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'kleiderschrank-' + new Date().toISOString().slice(0, 10) + '.json';
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  btn.disabled = true; btn.textContent = 'Sicherung wird erstellt …';
+  try {
+    // Stück für Stück zusammensetzen, damit auch viele Fotos in den Speicher passen
+    const parts = ['{"app":"kleiderschrank","version":3,"exported":' + Date.now() + ',"outfits":' + JSON.stringify(state.outfits) + ',"items":['];
+    for (let i = 0; i < state.items.length; i++) {
+      const it = state.items[i], copy = Object.assign({}, it);
+      for (const k of BLOB_KEYS) {
+        delete copy[k];
+        if (k === 'blob' && (it.cutout ? it.cut : it.orig)) continue; // steckt schon in cut oder orig
+        if (it[k] instanceof Blob) copy[k + 'Data'] = await blobToDataUrl(it[k]);
+      }
+      parts.push(new Blob([(i ? ',' : '') + JSON.stringify(copy)]));
+    }
+    parts.push(']}');
+    exportFile = new File(parts, 'kleiderschrank-' + iso() + '.json', { type: 'application/json' });
+    btn.disabled = false;
+    btn.textContent = 'Jetzt sichern (' + Math.max(1, Math.round(exportFile.size / 1048576)) + ' MB)';
+  } catch (err) { console.error(err); resetExport(); toast('Die Sicherung konnte nicht erstellt werden.'); }
 });
+function download(file) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+}
 
 $('#importInput').addEventListener('change', async (e) => {
   const file = e.target.files && e.target.files[0];
@@ -903,12 +1344,13 @@ $('#importInput').addEventListener('change', async (e) => {
         if (item[k + 'Data']) item[k] = await (await fetch(item[k + 'Data'])).blob();
         delete item[k + 'Data'];
       }
+      if (!item.blob) item.blob = item.cutout ? item.cut : item.orig;
       if (!item.blob) continue;
       await DB.put('items', item);
       n++;
     }
     for (const o of data.outfits || []) if (o.id && o.items) await DB.put('outfits', o);
-    await loadAll();
+    await loadAll(); lookCache.clear(); learnColors();
     closeSheet($('#menuSheet'));
     render();
     toast(n + ' Teile wiederhergestellt');
@@ -920,21 +1362,13 @@ $('#importInput').addEventListener('change', async (e) => {
 
 /* ---------- Start ---------- */
 async function loadAll() {
-  state.items = (await DB.all('items')) || [];
+  state.items = ((await DB.all('items')) || []).filter((i) => catById(i.cat) && i.blob);
   state.outfits = (await DB.all('outfits')) || [];
 }
 
 document.querySelectorAll('.tab[data-view]').forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
 document.querySelectorAll('[data-action="add"]').forEach((b) => b.addEventListener('click', () => openItemSheet(null)));
 $('#tabMenu').addEventListener('click', openMenu);
-let resizeT = 0, lastW = window.innerWidth;
-window.addEventListener('resize', () => {
-  // nur bei echter Breitenänderung (z. B. Handy drehen) neu aufbauen, nicht bei der Tastatur
-  if (window.innerWidth === lastW) return;
-  lastW = window.innerWidth;
-  clearTimeout(resizeT);
-  resizeT = setTimeout(() => { if (state.view === 'outfit') renderRows(); }, 150);
-});
 
 (async function start() {
   try {
@@ -942,9 +1376,17 @@ window.addEventListener('resize', () => {
     await loadAll();
   } catch (err) {
     console.error(err);
-    toast('Speicher nicht verfügbar – bist du im privaten Modus?');
+    toast('Speicher nicht verfügbar. Bist du im privaten Modus?');
   }
+  // Heute geplantes Outfit einmal am Tag von selbst hinlegen
+  const today = iso(), plan = outfitOn(today);
+  if (plan && localStorage.getItem('planGezeigt') !== today) {
+    localStorage.setItem('planGezeigt', today);
+    loadOutfit(plan, true); note('Für heute geplant: ' + plan.name);
+  } else if (state.items.length > 1 && !localStorage.getItem('kannWischen')) note('Wisch auf einem Teil nach links oder rechts');
   render();
+  learnColors();
+  if (wetter.art === 'auto' && wetter.lat && Date.now() - (wetter.when || 0) > 36e5) fetchWeather().then(renderWeather).catch((e) => console.warn(e));
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
   }

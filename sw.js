@@ -1,13 +1,13 @@
 // Service Worker: macht die App offline nutzbar.
 // Erst im Netz nachsehen (damit Updates ankommen), sonst aus dem Zwischenspeicher.
-const CACHE = 'kleiderschrank-v4';
+const CACHE = 'kleiderschrank-v5';
 const FILES = [
-  './', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'vendor/bgr.js', 'bg/tl.svg', 'bg/tr.svg', 'bg/bl.svg', 'bg/br.svg',
+  './', 'index.html', 'styles.css?v=5', 'app.js?v=5', 'manifest.webmanifest', 'fonts/archivo.woff2',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'bg/tl.svg', 'bg/tr.svg', 'bg/bl.svg', 'bg/br.svg',
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -32,12 +32,14 @@ self.addEventListener('fetch', (e) => {
     );
     return;
   }
+  const cached = () => caches.match(req, { ignoreSearch: true });
+  const net = fetch(req).then((res) => {
+    if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then((c) => c.put(req, copy))); }
+    return res;
+  });
+  // Bei schlechtem Netz nach 2,5 Sekunden den gespeicherten Stand zeigen
+  const slow = new Promise((ok) => setTimeout(() => cached().then((r) => r && ok(r)), 2500));
   e.respondWith(
-    fetch(req)
-      .then((res) => {
-        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
-        return res;
-      })
-      .catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('index.html')))
+    Promise.race([net, slow]).catch(() => cached().then((r) => r || caches.match('index.html')))
   );
 });

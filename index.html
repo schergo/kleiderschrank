@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#040706">
+  <meta name="theme-color" content="#060a08">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12,45 +12,71 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
-  <div class="bg" aria-hidden="true"><img class="plant tl" src="bg/tl.svg" alt=""><img class="plant tr" src="bg/tr.svg" alt=""><img class="plant bl" src="bg/bl.svg" alt=""><img class="plant br" src="bg/br.svg" alt=""><i class="grain"></i></div>
+  <div class="bg" aria-hidden="true"><img class="plant tl" src="bg/tl.svg" alt=""><img class="plant tr" src="bg/tr.svg" alt=""><img class="plant bl" src="bg/bl.svg" alt=""><img class="plant br" src="bg/br.svg" alt=""></div>
 
   <header class="top">
     <h1 id="title">Outfit</h1>
-    <span class="top-sub" id="topSub"></span>
+    <button type="button" class="weather" id="weatherBtn" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 9.5a4.3 4.3 0 0 1 0 8.5z"/></svg><span id="weatherText">Wetter</span></button>
   </header>
 
   <main>
     <!-- Outfit-Ansicht -->
     <section id="view-outfit" class="view is-active">
-      <div id="rows" class="rows"></div>
+      <div class="work" id="outfitWork" hidden>
+        <div class="stage" id="stage">
+          <img class="stage-leaf a" src="bg/tr.svg" alt="" aria-hidden="true"><img class="stage-leaf b" src="bg/bl.svg" alt="" aria-hidden="true">
+          <div class="figure" id="figure"></div>
+          <p class="stage-empty" id="stageEmpty" hidden>Wähl unten etwas aus.</p>
+          <button type="button" class="undo" id="undoBtn" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7 4.5 11.5 9 16"/><path d="M5 11.5h9a5 5 0 0 1 0 10h-2"/></svg>Zurück</button>
+          <p class="note" id="note" aria-live="polite" hidden></p>
+        </div>
+        <div class="side">
+          <div class="chips scroll" id="trayCats"></div>
+          <div class="tray" id="trayItems"></div>
+          <div class="outfit-bar">
+            <button type="button" class="act main" id="suggestBtn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h4v4"/><path d="M4 20 20 4"/><path d="M20 16v4h-4"/><path d="M15 15l5 5"/><path d="M4 4l5 5"/></svg><span>Vorschlag</span></button>
+            <button type="button" class="act" id="wearBtn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span id="wearText">Anziehen</span></button>
+            <button type="button" class="act" id="saveOutfitBtn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span>Speichern</span></button>
+            <button type="button" class="act" id="lookBtn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9.5" cy="9.5" r="1.6"/><path d="m20 15-4.5-4.5L6 20"/></svg><span>Als Bild</span></button>
+          </div>
+        </div>
+      </div>
       <div id="outfitEmpty" class="empty" hidden>
         <div class="empty-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7.5a2 2 0 1 1 2-2"/><path d="M12 7.5v1.2L3.6 15.2a1.2 1.2 0 0 0 .7 2.1h15.4a1.2 1.2 0 0 0 .7-2.1L12 8.7"/></svg></div>
-        <p>Dein Schrank ist noch leer.</p>
+        <p>Dein Schrank ist noch leer.<br>Fotografier ein paar Teile, dann stellst du hier Outfits zusammen.</p>
         <button class="btn primary" data-action="add">Erstes Teil hinzufügen</button>
-      </div>
-      <div class="outfit-bar">
-        <button class="btn ghost" id="randomBtn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h4v4"/><path d="M4 20 20 4"/><path d="M20 16v4h-4"/><path d="M15 15l5 5"/><path d="M4 4l5 5"/></svg> Zufall</button>
-        <button class="btn ghost square" id="lookBtn" aria-label="Als Bild anzeigen"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9.5" cy="9.5" r="1.6"/><path d="m20 15-4.5-4.5L6 20"/></svg></button>
-        <button class="btn primary" id="saveOutfitBtn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg> Speichern</button>
       </div>
     </section>
 
     <!-- Schrank -->
     <section id="view-closet" class="view">
+      <div class="closet-tools" id="closetTools">
+        <input class="input" type="search" id="closetSearch" placeholder="Suchen" aria-label="Schrank durchsuchen" enterkeyhint="search">
+        <select class="input" id="closetSort" aria-label="Sortieren">
+          <option value="art">Nach Art</option><option value="neu">Neueste zuerst</option><option value="lange">Lange nicht getragen</option><option value="oft">Oft getragen</option>
+        </select>
+      </div>
       <div class="chips scroll" id="closetFilter"></div>
+      <button type="button" class="btn ghost wash-done" id="washDone" hidden>Alles ist gewaschen</button>
       <div class="grid" id="closetGrid"></div>
       <div id="closetEmpty" class="empty" hidden>
         <div class="empty-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></div>
-        <p>Hier ist noch nichts.</p>
+        <p id="closetEmptyText">Hier ist noch nichts.</p>
         <button class="btn primary" data-action="add">Teil hinzufügen</button>
       </div>
     </section>
 
     <!-- Gespeicherte Outfits -->
     <section id="view-saved" class="view">
+      <div id="weekBox" hidden>
+        <h2 class="sec">Deine Woche</h2>
+        <div class="week" id="week"></div>
+        <h2 class="sec">Gespeichert</h2>
+      </div>
       <div class="saved-list" id="savedList"></div>
       <div id="savedEmpty" class="empty" hidden>
         <div class="empty-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg></div>
@@ -64,7 +90,7 @@
     <button class="tab" data-view="closet"><svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg><span>Schrank</span></button>
     <button class="tab add" data-action="add" aria-label="Teil hinzufügen"><span><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></button>
     <button class="tab" data-view="saved"><svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span>Outfits</span></button>
-    <button class="tab" id="tabMenu"><svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Mehr</span></button>
+    <button class="tab" id="tabMenu"><svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Mehr</span><i class="due" id="backupDot" hidden></i></button>
   </nav>
 
   <!-- Teil hinzufügen / bearbeiten -->
@@ -80,8 +106,9 @@
       <label class="photo-pick" id="photoPick">
         <img id="photoPreview" alt="" hidden>
         <span class="photo-hint" id="photoHint"><svg class="ico big" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.5-2h5L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/></svg><br>Foto aufnehmen oder auswählen</span>
-        <input type="file" id="photoInput" accept="image/*">
+        <input type="file" id="photoInput" accept="image/*" multiple>
       </label>
+      <button type="button" class="rotate" id="rotateBtn" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.2-5.1"/><path d="M19.5 3.5v4.2h-4.2"/></svg>Foto drehen</button>
 
       <label class="cut-row" id="cutRow" hidden>
         <span class="cut-text"><b>Hintergrund entfernen</b><small id="cutStatus">Lässt das Teil alleine dastehen</small></span>
@@ -100,6 +127,18 @@
       <div class="field">
         <div class="label">Farbe <span class="opt">(optional)</span></div>
         <div class="colors" id="colorChips"></div>
+      </div>
+      <div class="field">
+        <div class="label">Wann trägst du es?</div>
+        <div class="chips wrap" id="wannChips"></div>
+      </div>
+      <div id="itemMore" hidden>
+        <label class="cut-row">
+          <span class="cut-text"><b>In der Wäsche</b><small id="wornInfo"></small></span>
+          <input type="checkbox" id="washToggle" class="switch-input">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <button type="button" class="btn ghost full" id="itemOutfit">Outfit mit diesem Teil vorschlagen</button>
       </div>
 
       <div class="sheet-actions">
@@ -127,6 +166,59 @@
         <button type="submit" class="btn primary grow">Speichern</button>
       </div>
     </form>
+  </div>
+
+  <!-- Gespeichertes Outfit -->
+  <div class="sheet" id="oSheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <form class="sheet-panel" id="oForm" autocomplete="off">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <input class="title-input" id="oName" maxlength="40" aria-label="Name des Outfits" enterkeyhint="done">
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </div>
+      <div class="look-box"><img id="oImg" class="look-img" alt="Outfit"></div>
+      <div class="sheet-actions">
+        <button type="button" class="btn danger" id="oDelete">Löschen</button>
+        <button type="button" class="btn ghost" id="oShare">Teilen</button>
+        <button type="button" class="btn primary grow" id="oWear">Hinlegen</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Tag planen -->
+  <div class="sheet" id="daySheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2 id="dayTitle">Heute</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </div>
+      <div class="saved-list" id="dayList"></div>
+      <button type="button" class="btn ghost full" id="dayClear" hidden>Planung entfernen</button>
+    </div>
+  </div>
+
+  <!-- Wetter -->
+  <div class="sheet" id="weatherSheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h2>Wetter für Vorschläge</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </div>
+      <button type="button" class="btn ghost full" data-wetter="auto">Automatisch mit Standort</button>
+      <p class="muted small">Dein Standort wird auf etwa 10 km gerundet und nur zum Abfragen des Wetters an Open-Meteo geschickt.</p>
+      <p class="status" id="weatherStatus" aria-live="polite"></p>
+      <div class="trio">
+        <button type="button" class="btn ghost" data-wetter="kalt">Kalt</button>
+        <button type="button" class="btn ghost" data-wetter="mild">Mild</button>
+        <button type="button" class="btn ghost" data-wetter="warm">Warm</button>
+      </div>
+      <button type="button" class="btn ghost full" data-wetter="">Wetter nicht beachten</button>
+    </div>
   </div>
 
   <!-- Outfit als Bild -->
@@ -158,12 +250,12 @@
         <h2>Mehr</h2>
         <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
       </div>
-      <p class="muted" id="storageInfo">…</p>
-      <button class="btn ghost full" id="exportBtn">⬇︎ Sicherung herunterladen</button>
-      <label class="btn ghost full">⬆︎ Sicherung wiederherstellen
+      <p class="menu-info"><b id="backupInfo"></b><span class="muted" id="storageInfo">…</span></p>
+      <button type="button" class="btn primary full" id="exportBtn">Sicherung erstellen</button>
+      <label class="btn ghost full">Sicherung wiederherstellen
         <input type="file" id="importInput" accept=".json,application/json" hidden>
       </label>
-      <p class="muted small">Alle Fotos bleiben nur auf diesem Gerät. Mit der Sicherung kannst du sie auf ein anderes Gerät mitnehmen.</p>
+      <p class="muted small">Alle Fotos bleiben nur auf diesem Gerät. Leg die Sicherung in „Dateien“ ab, dann kannst du sie auch auf ein anderes Gerät mitnehmen.</p>
     </div>
   </div>
 
@@ -182,6 +274,6 @@
 
   <div class="toast" id="toast" hidden></div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
