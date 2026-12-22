@@ -105,7 +105,7 @@ function imgUrl(item) {
   if (!item) return '';
   let u = urls.get(item.id);
   if (!u || u.blob !== item.blob) {
-    if (u) URL.revokeObjectURL(u.url);
+    if (u) { const alt = u.url; setTimeout(() => URL.revokeObjectURL(alt), 15000); } // Bilder auf dem Schirm laden evtl. noch
     u = { url: URL.createObjectURL(item.blob), blob: item.blob };
     urls.set(item.id, u);
   }
@@ -177,7 +177,7 @@ function render() {
 /* ---------- Form eines Teils ausmessen ---------- */
 const TOPS = ['tshirt', 'pullover', 'jacke']; // von innen nach außen
 const shapes = new Map(), shapeJobs = new Map();
-const shapeKey = (item) => item.id + ':' + (item.updated || 0);
+const shapeKey = (item) => item.id + ':' + (item.updated || 0) + ':' + (item.polish || 0);
 
 // Seitenverhältnis und, bei freigestellten Teilen, Schultern, Rumpf, Saum und Ärmel (alles als Anteil 0..1)
 function measure(img, item) {
@@ -187,11 +187,17 @@ function measure(img, item) {
   const w = Math.max(8, Math.round(img.naturalWidth * f)), h = Math.max(8, Math.round(img.naturalHeight * f));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const ctx = c.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(img, 0, 0, w, h);
+  ctx.drawImage(img._canvas || img, 0, 0, w, h);
   const d = ctx.getImageData(0, 0, w, h).data, on = (x, y) => d[(y * w + x) * 4 + 3] > 90;
   const span = (y) => { let a = -1, b = -1; for (let x = 0; x < w; x++) if (on(x, y)) { if (a < 0) a = x; b = x; } return a < 0 ? null : [a, b]; };
   if (item.cat === 'hose') {
-    for (let y = Math.round(h * 0.06); y < h * 0.3; y++) { const q = span(y); if (q && q[1] - q[0] > w * 0.2) { s.waist = (q[1] - q[0] + 1) / w; s.cx = (q[0] + q[1]) / 2 / w; break; } }
+    const top = []; // Bundweite: mittlere Breite im oberen Stück
+    for (let y = Math.round(h * 0.05); y < h * 0.16; y++) { const q = span(y); if (q) top.push([q[1] - q[0] + 1, (q[0] + q[1]) / 2]); }
+    if (top.length) { top.sort((a, b) => a[0] - b[0]); const q = top[top.length >> 1]; s.waist = Math.max(q[0] / w, 0.3); s.cx = q[1] / w; }
+    // Säume: wo die beiden Hosenbeine unten enden
+    const runs = [], y = Math.round(h * 0.93); let a = -1;
+    for (let x = 0; x <= w; x++) { const o = x < w && on(x, y); if (o && a < 0) a = x; if (!o && a >= 0) { if (x - a > w * 0.1) runs.push([a / w, x / w]); a = -1; } }
+    if (runs.length === 2) s.hems = runs;
     return s;
   }
   if (!TOPS.includes(item.cat)) return s;
@@ -227,6 +233,114 @@ function shapeOf(item) { // einmal je Teil messen
   return shapeJobs.get(key);
 }
 
+/* ---------- Freigestellte Teile ausbessern ----------
+   Das Ergebnis der KI bleibt in item.cut unverändert, angezeigt wird item.blob. */
+const POLISH = 1; // Nummer erhöhen, wenn alle Teile neu ausgebessert werden sollen
+
+function canvasOf(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
+function spread(src, w, h, r, pick) { // kleinster oder größter Wert im Umkreis r
+  const t = new Float32Array(w * h), o = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = src[y * w + x]; for (let k = -r; k <= r; k++) v = pick(v, x + k < 0 || x + k >= w ? v : src[y * w + x + k]); t[y * w + x] = v; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = t[y * w + x]; for (let k = -r; k <= r; k++) v = pick(v, y + k < 0 || y + k >= h ? v : t[(y + k) * w + x]); o[y * w + x] = v; }
+  return o;
+}
+
+// Halb durchsichtige Flächen wieder deckend machen; weiche Kanten bleiben weich
+function solidify(c) {
+  const W = c.width, H = c.height, ctx = c.getContext('2d', { willReadFrequently: true }), im = ctx.getImageData(0, 0, W, H), d = im.data;
+  const F = 3, w = Math.ceil(W / F), h = Math.ceil(H / F), small = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) small[y * w + x] = d[(Math.min(H - 1, y * F + 1) * W + Math.min(W - 1, x * F + 1)) * 4 + 3] / 255;
+  const max = spread(small, w, h, 2, Math.max);
+  const inner = spread(spread(small, w, h, 2, Math.min).map((v) => (v > 0.13 ? 1 : 0)), w, h, 1, Math.max);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4 + 3, k = ((y / F) | 0) * w + ((x / F) | 0), a = d[i] / 255;
+    if (a > 0.05 && a < 0.99 && max[k] > 0.13) d[i] = 255 * (inner[k] ? 1 : Math.min(1, a / max[k]));
+    else if (a <= 0.05) d[i] = 0;
+  }
+  ctx.putImageData(im, 0, 0);
+}
+
+// Schatten vom Fotografieren aufhellen: große dunkle Flecken an die helle Umgebung angleichen
+function brighten(c) {
+  const W = c.width, H = c.height, ctx = c.getContext('2d', { willReadFrequently: true });
+  const w = 60, h = Math.max(8, Math.round(60 * H / W)), k = canvasOf(w, h), kx = k.getContext('2d', { willReadFrequently: true });
+  kx.drawImage(c, 0, 0, w, h);
+  const q = kx.getImageData(0, 0, w, h).data, light = new Float32Array(w * h), all = [], R = 5;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let sum = 0, n = 0;
+    for (let v = -R; v <= R; v++) for (let u = -R; u <= R; u++) { const X = x + u, Y = y + v; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const i = (Y * w + X) * 4; if (q[i + 3] < 200) continue; sum += q[i] * 0.3 + q[i + 1] * 0.59 + q[i + 2] * 0.11; n++; }
+    light[y * w + x] = n ? sum / n : 0; if (n && q[(y * w + x) * 4 + 3] > 200) all.push(sum / n);
+  }
+  if (!all.length) return;
+  all.sort((a, b) => a - b);
+  const goal = all[Math.floor(all.length * 0.8)], im = ctx.getImageData(0, 0, W, H), d = im.data;
+  const at = (x, y) => light[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))] || goal;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4; if (!d[i + 3]) continue;
+    const fx = x / W * w - 0.5, fy = y / H * h - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), u = fx - x0, v = fy - y0;
+    const l = (at(x0, y0) * (1 - u) + at(x0 + 1, y0) * u) * (1 - v) + (at(x0, y0 + 1) * (1 - u) + at(x0 + 1, y0 + 1) * u) * v;
+    const g = Math.min(2.2, Math.max(1, Math.pow(goal / Math.max(l, 8), 0.85)));
+    d[i] *= g; d[i + 1] *= g; d[i + 2] *= g; // Uint8Clamped begrenzt auf 255
+  }
+  ctx.putImageData(im, 0, 0);
+}
+
+// Berührt das Teil den linken oder rechten Bildrand, war es im Foto abgeschnitten
+function croppedSides(c) {
+  const ctx = c.getContext('2d', { willReadFrequently: true }), H = c.height;
+  const run = (x) => { const d = ctx.getImageData(x, 0, 1, H).data; let best = 0, n = 0; for (let y = 0; y < H; y++) { n = d[y * 4 + 3] > 40 ? n + 1 : 0; if (n > best) best = n; } return best > H * 0.05; };
+  return { left: run(0), right: run(c.width - 1) };
+}
+function flipped(c) { const o = canvasOf(c.width, c.height), x = o.getContext('2d'); x.translate(o.width, 0); x.scale(-1, 1); x.drawImage(c, 0, 0); return o; }
+
+// Abgeschnittenen Ärmel durch den gespiegelten anderen ersetzen
+function mirrorSleeve(c, cat) {
+  const side = croppedSides(c);
+  if (side.left === side.right) return c;
+  if (side.left) { const o = mirrorSleeve(flipped(c), cat); return flipped(o); }
+  const s = measure({ naturalWidth: c.width, naturalHeight: c.height, _canvas: c }, { cutout: true, cat });
+  if (!s.torso || !s.tips[-1]) return c;
+  const W = c.width, H = c.height, cx = s.cx * W, half = s.torso * W / 2, band = half * 0.22, edge = cx + half * 0.96;
+  const top = (x) => { const d = c.getContext('2d', { willReadFrequently: true }).getImageData(clamp(Math.round(x), 0, W - 1), 0, 1, H).data; for (let y = 0; y < H; y++) if (d[y * 4 + 3] > 128) return y; return 0; };
+  const dy = clamp(top(edge - band / 2) - top(2 * cx - edge + band / 2), -H * 0.07, H * 0.07);
+  const out = canvasOf(Math.max(edge + 2, 2 * cx), H), layer = canvasOf(out.width, H), lx = layer.getContext('2d');
+  lx.save(); lx.translate(2 * cx, dy); lx.scale(-1, 1); lx.drawImage(c, 0, 0); lx.restore();
+  const g = lx.createLinearGradient(edge - band, 0, edge, 0); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, '#000');
+  lx.globalCompositeOperation = 'destination-in'; lx.fillStyle = g; lx.fillRect(0, 0, out.width, H);
+  const ox = out.getContext('2d');
+  ox.save(); ox.beginPath(); ox.rect(0, 0, edge, H); ox.clip(); ox.drawImage(c, 0, 0); ox.restore();
+  ox.drawImage(layer, 0, 0);
+  return out;
+}
+
+async function polishCut(blob, cat, hell) {
+  const img = await loadImage(blob);
+  let c = canvasOf(img.naturalWidth, img.naturalHeight);
+  try { c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0); } finally { freeImage(img); }
+  solidify(c);
+  if (TOPS.includes(cat)) c = mirrorSleeve(c, cat);
+  if (hell) brighten(c);
+  return canvasBlob(c, 'image/png');
+}
+// Schon gespeicherte Teile nach einem Update einmal nachbessern
+async function polishAll() {
+  let n = 0;
+  for (const old of state.items.slice()) {
+    if (!old.cutout || !old.cut || old.polish === POLISH) continue;
+    try {
+      const blob = await polishCut(old.cut, old.cat, old.hell);
+      const it = itemById(old.id);
+      if (!it || it !== old) continue; // wurde inzwischen geändert oder gelöscht
+      const neu = Object.assign({}, it, { blob, polish: POLISH });
+      await DB.put('items', neu);
+      Object.assign(it, neu); n++;
+      if (Object.values(currentOutfit()).includes(it.id) && state.view === 'outfit') renderOutfit();
+    } catch (e) { console.warn('Ausbessern', e); }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  if (n && state.view !== 'outfit') render();
+}
+
 /* ---------- Puppe anziehen (für Bühne und Bild gleich) ----------
    Maße in einem Feld von 400 x 500: Mitte bei x = 200, Schultern bei y = 101, Bund bei 204, Knöchel bei 450. */
 const FALLBACK = { muetze: 1.4, jacke: 1, pullover: 1, tshirt: 1, hose: 0.45, schuhe: 1.8, accessoire: 0.8 };
@@ -235,31 +349,39 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 function fit(r, w, h) { return w / r > h ? { w: h * r, h } : { w, h: w / r }; }
 
 function dress(items) {
-  const boxes = [], doll = { legs: true, feet: true, arms: { '-1': null, 1: null } };
+  const boxes = [], doll = { legs: true, feet: [183, 217], footY: 0, arms: { '-1': null, 1: null } };
+  let hems = null, saum = 0;
   const put = (cat, x, y, w, h, z) => boxes.push({ cat, x: x / 400, y: y / 400, w: w / 400, h: h / 400, z });
   const form = (c) => Object.assign({ r: FALLBACK[c] }, shapes.get(shapeKey(items[c])));
   if (items.hose) {
     const s = form('hose');
     if (s.waist) {
-      const w = 95 / s.waist; let h = w / s.r;
-      if (h > 175) { h *= clamp(250 / h, 0.8, 1.25); doll.legs = false; } else h = Math.max(h, 95);
-      put('hose', 200 - s.cx * w, 203, w, h, 1);
+      let w = 95 / s.waist, h = w / s.r;
+      if (1 / s.r > 1.22) { // lange Hose: bis zum Knöchel, Bund passend zur Hüfte
+        w = clamp(250 * s.r, 92 / s.waist, 128 / s.waist); h = w / s.r; h = clamp(250, h * 0.75, h * 1.45); doll.legs = false;
+      } else h = clamp(h, 90, 150);
+      const x = 200 - s.cx * w;
+      put('hose', x, 203, w, h, 1);
+      if (!doll.legs) { // Füße gehören unter die Hosenbeine
+        saum = 203 + h;
+        hems = s.hems && s.hems.map((q) => [x + q[0] * w, x + q[1] * w]);
+        doll.feet = hems ? hems.map((q) => (q[0] + q[1]) / 2) : null; doll.footY = 203 + h * 0.985 - 455;
+      }
     } else { const q = fit(s.r, 190, 246); put('hose', 200 - q.w / 2, 206, q.w, q.h, 1); doll.legs = q.h < 200; }
   }
-  if (items.schuhe) { const q = fit(form('schuhe').r, 128, 76); put('schuhe', 200 - q.w / 2, 486 - q.h, q.w, q.h, 2); doll.feet = false; }
+  if (items.schuhe) { const q = fit(form('schuhe').r, hems ? clamp(hems[1][1] - hems[0][0], 112, 160) : 128, 82); put('schuhe', 200 - q.w / 2, (saum ? Math.min(488, saum + 30) : 488) - q.h, q.w, q.h, 2); doll.feet = null; }
   TOPS.forEach((c, i) => {
     if (!items[c]) return;
     const s = form(c);
     doll.arms = { '-1': null, 1: null }; // die äußerste Schicht bestimmt die Arme
-    if (!s.torso) { const q = fit(s.r, 184, 190); put(c, 200 - q.w / 2, 92, q.w, q.h, 3 + i); return; }
+    if (!s.torso) { doll.arms = { '-1': 'weg', 1: 'weg' }; const q = fit(s.r, 184, 190); put(c, 200 - q.w / 2, 92, q.w, q.h, 3 + i); return; }
     const w = Math.min(WEITE[c] / s.torso, 350); let h = w / s.r;
     const len = (s.hem - s.sh) * h; h *= clamp(clamp(len, 138, 186) / len, 0.78, 1.28);
     const x = 200 - s.cx * w, y = 100 - s.sh * h;
     put(c, x, y, w, h, 3 + i);
-    for (const side of [-1, 1]) {
-      const t = s.tips[side];
-      doll.arms[side] = t ? { x: x + t.x * w, y: y + t.y * h, long: t.long } : c === 'tshirt' ? null : 'weg';
-    }
+    // Arme nur beim T-Shirt mit zwei klar erkannten kurzen Ärmeln. Lange Ärmel hängen frei, wie bei Puppen im Laden.
+    const kurz = c === 'tshirt' && [-1, 1].every((k) => s.tips[k] && !s.tips[k].long);
+    for (const k of [-1, 1]) doll.arms[k] = kurz ? { x: x + s.tips[k].x * w, y: y + s.tips[k].y * h } : 'weg';
   });
   // Unter einer weiteren Schicht sieht man vom Teil darunter keine Ärmel mehr
   const oben = TOPS.filter((c) => items[c]);
@@ -281,18 +403,15 @@ function dollSvg(doll) {
     if (!a) { pts = [[sx, sy], [200 + side * 70, 182], [200 + side * 78, 240]]; }
     else {
       const l = Math.hypot(a.x - sx, a.y - sy) || 1, dx = (a.x - sx) / l, dy = (a.y - sy) / l;
-      if (a.long) pts = [[a.x - dx * 16, a.y - dy * 16], [a.x - dx * 2, a.y - dy * 2]];
-      else {
-        const dir = (k) => { const vx = dx, vy = dy + k, m = Math.hypot(vx, vy); return [vx / m, vy / m]; };
-        const u = dir(1.1), v = dir(3), e = [a.x + u[0] * 34, a.y + u[1] * 34];
-        pts = [[sx, sy], [a.x - dx * 8, a.y - dy * 8], e, [e[0] + v[0] * 62, e[1] + v[1] * 62]];
-      }
+      const dir = (k) => { const vx = dx, vy = dy + k, m = Math.hypot(vx, vy); return [vx / m, vy / m]; };
+      const u = dir(1.1), v = dir(3), q = [a.x + u[0] * 34, a.y + u[1] * 34];
+      pts = [[sx, sy], [a.x - dx * 8, a.y - dy * 8], q, [q[0] + v[0] * 62, q[1] + v[1] * 62]];
     }
     const n = pts.length, end = pts[n - 1], pre = pts[n - 2], m = Math.hypot(end[0] - pre[0], end[1] - pre[1]) || 1;
     const hx = (end[0] - pre[0]) / m, hy = (end[1] - pre[1]) / m, deg = Math.atan2(hy, hx) * 180 / Math.PI - 90;
     hand = '<g transform="translate(' + (end[0] + hx * 11).toFixed(1) + ' ' + (end[1] + hy * 11).toFixed(1) + ') rotate(' + deg.toFixed(1) + ')"><path d="M-7 -9C-9 0 -8 10 -4 17C-2 20 3 20 5 16C8 9 8 0 7 -9Z" fill="url(#pk)"/></g>';
     const P = pts.map((q) => q.map((v) => v.toFixed(1)).join(' ')).join('L');
-    return '<g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M' + P + '" stroke="#1c201e" stroke-width="21"/><path d="M' + P + '" stroke="#2b302d" stroke-width="14"/><path d="M' + P + '" stroke="#3a413d" stroke-width="5" opacity=".8"/></g>' + hand;
+    return '<g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M' + P + '" stroke="#1c201e" stroke-width="18"/><path d="M' + P + '" stroke="#2b302d" stroke-width="12"/><path d="M' + P + '" stroke="#3a413d" stroke-width="4" opacity=".8"/></g>' + hand;
   };
   const leg = '<path d="M159 206C156 222 151 238 152 260C154 304 164 330 166 354C163 384 173 420 176 450H194C197 414 200 384 197 354C199 322 200 296 200 266V206Z" fill="url(#pl)"/><path d="M176 268C180 300 184 326 183 350C184 384 187 414 186 444" fill="none" stroke="#454d48" stroke-width="5" stroke-linecap="round" opacity=".45"/>';
   const foot = '<path d="M176 446H194C194 456 198 466 197 475C196 484 171 484 169 475C168 466 176 458 176 446Z" fill="url(#pk)"/>';
@@ -301,7 +420,7 @@ function dollSvg(doll) {
     '<linearGradient id="pk"><stop offset="0" stop-color="#181b19"/><stop offset=".38" stop-color="#3e4541"/><stop offset=".62" stop-color="#2a2f2c"/><stop offset="1" stop-color="#131614"/></linearGradient>' +
     '<linearGradient id="pl"><stop offset="0" stop-color="#181b19"/><stop offset=".45" stop-color="#363c39"/><stop offset="1" stop-color="#151816"/></linearGradient></defs>' +
     '<ellipse cx="200" cy="482" rx="86" ry="10" fill="#0d1610" opacity=".34"/>' +
-    (doll.legs ? both(leg) : '') + (doll.feet ? both(foot) : '') + arm(-1) + arm(1) +
+    (doll.legs ? both(leg) : '') + (doll.feet ? doll.feet.map((x, i) => '<g transform="matrix(' + (i ? -1 : 1) + ' 0 0 1 ' + (i ? x + 183 : x - 183).toFixed(1) + ' ' + doll.footY.toFixed(1) + ')">' + foot + '</g>').join('') : '') + arm(-1) + arm(1) +
     '<path d="M188 70V90C187 99 166 101 151 106C141 110 139 124 143 140C146 160 156 180 158 202C158 214 155 226 154 240Q178 252 200 276Q222 252 246 240C245 226 242 214 242 202C244 180 254 160 257 140C261 124 259 110 249 106C234 101 213 99 212 90V70Z" fill="url(#pk)"/>' +
     '<path d="M188 78C194 88 206 88 212 78V88C206 95 194 95 188 88Z" fill="#0e110f" opacity=".6"/>' +
     '<path d="M200 12C185 12 175 25 175 45C175 64 188 84 200 84C212 84 225 64 225 45C225 25 215 12 200 12Z" fill="url(#pk)"/>' +
@@ -869,7 +988,7 @@ $('#oDelete').addEventListener('click', () => {
 // Outfit-Bilder für die Übersicht (zwischengespeichert)
 const lookCache = new Map();
 function savedLook(o) {
-  const key = Object.values(o.items).map((id) => { const it = itemById(id); return it ? id + ':' + (it.updated || 0) : '-'; }).join('|');
+  const key = Object.values(o.items).map((id) => { const it = itemById(id); return it ? shapeKey(it) : '-'; }).join('|');
   const c = lookCache.get(o.id);
   if (c && c.key === key) return c.job;
   if (c) c.job.then((u) => u && URL.revokeObjectURL(u));
@@ -956,6 +1075,7 @@ function openItemSheet(item, presetCat) {
     color: item ? item.color || '' : '',
     colorAuto: !item,                                // Farbe darf noch automatisch gesetzt werden
     wann: item ? item.wann || '' : '',
+    hell: item ? !!item.hell : false,
   };
   cutJob++;
   $('#itemSheetTitle').textContent = item ? 'Teil bearbeiten' : state.queueTotal > 1 ? 'Teil ' + (state.queueTotal - state.queue.length) + ' von ' + state.queueTotal : 'Neues Teil';
@@ -977,14 +1097,18 @@ function openItemSheet(item, presetCat) {
   openSheet('#itemSheet');
 }
 
-function showDraftPhoto() {
-  const d = state.draft;
-  const blob = d.useCut && d.cut ? d.cut : d.orig;
+let photoJob = 0;
+async function showDraftPhoto() {
+  const d = state.draft, job = ++photoJob, isCut = !!(d.useCut && d.cut);
+  $('#cutRow').hidden = $('#rotateBtn').hidden = !d.orig;
+  $('#hellRow').hidden = !isCut; $('#hellToggle').checked = d.hell;
+  let blob = isCut ? d.cut : d.orig;
+  if (isCut) { try { blob = await polishCut(d.cut, d.cat, d.hell); } catch (e) { console.warn(e); } if (job !== photoJob || d !== state.draft) return; }
   if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ''; }
   if (blob) previewUrl = URL.createObjectURL(blob);
   setPreview(previewUrl, d.useCut && !!d.cut);
-  $('#cutRow').hidden = $('#rotateBtn').hidden = !d.orig;
 }
+$('#hellToggle').addEventListener('change', (e) => { state.draft.hell = e.target.checked; showDraftPhoto(); });
 
 function setPreview(src, isCut) {
   const img = $('#photoPreview');
@@ -1020,7 +1144,7 @@ async function runCut() {
     localStorage.setItem('bgrLoaded', '1');
     if (job !== cutJob) return;
     d.cut = cut; d.changed = true; guessColor(d);
-    setCutStatus('Fertig – Hintergrund entfernt ✓');
+    setCutStatus(await touchesEdge(cut) ? 'Fertig, aber das Teil ist am Fotorand abgeschnitten. Mit mehr Abstand wird es schöner.' : 'Fertig, der Hintergrund ist weg');
   } catch (err) {
     console.error(err);
     if (job !== cutJob) return;
@@ -1049,6 +1173,11 @@ async function guessColor(d) {
   } catch (e) { console.warn(e); }
 }
 
+async function touchesEdge(blob) {
+  const img = await loadImage(blob);
+  try { const c = canvasOf(img.naturalWidth, img.naturalHeight); c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0); const s = croppedSides(c); return s.left || s.right; } finally { freeImage(img); }
+}
+
 $('#rotateBtn').addEventListener('click', async () => {
   const d = state.draft;
   if (!d.orig || d.busy) return;
@@ -1073,7 +1202,7 @@ function renderCatChips() {
   for (const id of CAT_PICK_ORDER) {
     const c = el('button', 'chip' + (state.draft.cat === id ? ' is-on' : ''), catById(id).name);
     c.type = 'button'; c.setAttribute('aria-pressed', state.draft.cat === id);
-    c.addEventListener('click', () => { state.draft.cat = id; renderCatChips(); });
+    c.addEventListener('click', () => { state.draft.cat = id; renderCatChips(); if (state.draft.useCut && state.draft.cut) showDraftPhoto(); });
     box.appendChild(c);
   }
 }
@@ -1228,7 +1357,10 @@ $('#itemForm').addEventListener('submit', async (e) => {
   item.orig = d.orig;
   item.cut = d.cut || null;
   item.cutout = !!(d.useCut && d.cut);
+  item.hell = d.hell;
   item.blob = item.cutout ? item.cut : item.orig;
+  item.polish = 0;
+  if (item.cutout) { try { item.blob = await polishCut(item.cut, item.cat, item.hell); item.polish = POLISH; } catch (err) { console.warn(err); } }
   item.updated = now;
   try {
     await DB.put('items', item);
@@ -1502,13 +1634,13 @@ $('#importInput').addEventListener('change', async (e) => {
         if (item[k + 'Data']) item[k] = await (await fetch(item[k + 'Data'])).blob();
         delete item[k + 'Data'];
       }
-      if (!item.blob) item.blob = item.cutout ? item.cut : item.orig;
+      if (!item.blob) { item.blob = item.cutout ? item.cut : item.orig; item.polish = 0; } // wird danach neu ausgebessert
       if (!item.blob) continue;
       await DB.put('items', item);
       n++;
     }
     for (const o of data.outfits || []) if (o.id && o.items) await DB.put('outfits', o);
-    await loadAll(); lookCache.clear(); learnColors();
+    await loadAll(); lookCache.clear(); learnColors(); polishAll();
     closeSheet($('#menuSheet'));
     render();
     toast(n + ' Teile wiederhergestellt');
@@ -1543,7 +1675,7 @@ $('#tabMenu').addEventListener('click', openMenu);
     loadOutfit(plan, true); note('Für heute geplant: ' + plan.name);
   } else if (state.items.length > 1 && !localStorage.getItem('kannWischen')) note('Wisch auf einem Teil nach links oder rechts');
   render();
-  learnColors();
+  polishAll().then(learnColors);
   if (wetter.art === 'auto' && wetter.lat && Date.now() - (wetter.when || 0) > 36e5) fetchWeather().then(renderWeather).catch((e) => console.warn(e));
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));

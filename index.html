@@ -13,7 +13,7 @@
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
   <div class="bg" aria-hidden="true"><img class="plant tl" src="bg/tl.svg" alt=""><img class="plant tr" src="bg/tr.svg" alt=""><img class="plant bl" src="bg/bl.svg" alt=""><img class="plant br" src="bg/br.svg" alt=""></div>
@@ -118,6 +118,11 @@
       <label class="cut-row" id="cutRow" hidden>
         <span class="cut-text"><b>Hintergrund entfernen</b><small id="cutStatus">Lässt das Teil alleine dastehen</small></span>
         <input type="checkbox" id="cutToggle" class="switch-input">
+        <span class="switch" aria-hidden="true"></span>
+      </label>
+      <label class="cut-row" id="hellRow" hidden>
+        <span class="cut-text"><b>Schatten aufhellen</b><small>Für dunkle Flecken vom Fotografieren</small></span>
+        <input type="checkbox" id="hellToggle" class="switch-input">
         <span class="switch" aria-hidden="true"></span>
       </label>
 
@@ -279,6 +284,6 @@
 
   <div class="toast" id="toast" hidden></div>
 
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>
