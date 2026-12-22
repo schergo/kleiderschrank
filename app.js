@@ -174,41 +174,149 @@ function render() {
   if (state.view === 'saved') renderSaved();
 }
 
-/* ---------- Anordnung am Körper (für Bühne und Bild gleich) ---------- */
+/* ---------- Form eines Teils ausmessen ---------- */
 const TOPS = ['tshirt', 'pullover', 'jacke']; // von innen nach außen
-const ratio = new Map(); // Teil-ID -> Breite / Höhe
-const FALLBACK = { muetze: 1.4, jacke: 1, pullover: 1, tshirt: 1, hose: 0.6, schuhe: 1.8, accessoire: 0.8 };
+const shapes = new Map(), shapeJobs = new Map();
+const shapeKey = (item) => item.id + ':' + (item.updated || 0);
 
+// Seitenverhältnis und, bei freigestellten Teilen, Schultern, Rumpf, Saum und Ärmel (alles als Anteil 0..1)
+function measure(img, item) {
+  const r = img.naturalWidth / img.naturalHeight || 1, s = { r };
+  if (!item.cutout) return s;
+  const f = 150 / Math.max(img.naturalWidth, img.naturalHeight);
+  const w = Math.max(8, Math.round(img.naturalWidth * f)), h = Math.max(8, Math.round(img.naturalHeight * f));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data, on = (x, y) => d[(y * w + x) * 4 + 3] > 90;
+  const span = (y) => { let a = -1, b = -1; for (let x = 0; x < w; x++) if (on(x, y)) { if (a < 0) a = x; b = x; } return a < 0 ? null : [a, b]; };
+  if (item.cat === 'hose') {
+    for (let y = Math.round(h * 0.06); y < h * 0.3; y++) { const q = span(y); if (q && q[1] - q[0] > w * 0.2) { s.waist = (q[1] - q[0] + 1) / w; s.cx = (q[0] + q[1]) / 2 / w; break; } }
+    return s;
+  }
+  if (!TOPS.includes(item.cat)) return s;
+  // Rumpf: zusammenhängendes Stück um die Mitte, dort wo die Ärmel nicht mitzählen
+  const rows = [];
+  for (let y = Math.round(h * 0.4); y < h; y++) {
+    let m = -1;
+    for (let k = 0; k < w * 0.1 && m < 0; k++) { if (on(Math.round(w / 2) + k, y)) m = Math.round(w / 2) + k; else if (on(Math.round(w / 2) - k, y)) m = Math.round(w / 2) - k; }
+    if (m < 0) continue;
+    let a = m, b = m; while (a > 0 && on(a - 1, y)) a--; while (b < w - 1 && on(b + 1, y)) b++;
+    rows.push([b - a + 1, (a + b) / 2, y]);
+  }
+  if (rows.length < 5) return s;
+  const last = rows[rows.length - 1][2], sorted = rows.filter((q) => q[2] < last - h * 0.04).map((q) => q[0]).sort((a, b) => a - b);
+  const torso = Math.max(sorted[Math.floor(sorted.length * 0.15)] || 0, w * 0.3);
+  const mids = rows.filter((q) => q[0] <= torso * 1.15).map((q) => q[1]).sort((a, b) => a - b), cx = mids[mids.length >> 1] || w / 2;
+  let sh = 0;
+  while (sh < h * 0.35) { const q = span(sh); if (q && q[1] - q[0] >= torso * 0.8) break; sh++; }
+  Object.assign(s, { torso: torso / w, cx: cx / w, sh: sh / h, hem: (last + 1) / h, tips: {} });
+  // Ärmel: die äußersten Punkte links und rechts vom Rumpf, von der Schulter aus gesehen
+  for (const side of [-1, 1]) {
+    const sx = cx + side * torso / 2, far = []; let max = 0;
+    for (let y = sh; y < h; y++) for (let x = 0; x < w; x++) if (on(x, y) && (x - sx) * side > torso * 0.05) { const l = Math.hypot(x - sx, y - sh); far.push([l, x, y]); if (l > max) max = l; }
+    if (far.length < w * h * 0.012) continue;
+    const end = far.filter((q) => q[0] > max * 0.88);
+    s.tips[side] = { x: end.reduce((t, q) => t + q[1], 0) / end.length / w, y: end.reduce((t, q) => t + q[2], 0) / end.length / h, long: max > torso * 1.02 };
+  }
+  return s;
+}
+function shapeOf(item) { // einmal je Teil messen
+  const key = shapeKey(item);
+  if (!shapeJobs.has(key)) shapeJobs.set(key, loadImage(item.blob).then((img) => { shapes.set(key, measure(img, item)); freeImage(img); }).catch((e) => { console.warn(e); shapes.set(key, {}); }));
+  return shapeJobs.get(key);
+}
+
+/* ---------- Puppe anziehen (für Bühne und Bild gleich) ----------
+   Maße in einem Feld von 400 x 500: Mitte bei x = 200, Schultern bei y = 101, Bund bei 204, Knöchel bei 450. */
+const FALLBACK = { muetze: 1.4, jacke: 1, pullover: 1, tshirt: 1, hose: 0.45, schuhe: 1.8, accessoire: 0.8 };
+const WEITE = { tshirt: 112, pullover: 118, jacke: 126 }; // Rumpfbreite je Schicht
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 function fit(r, w, h) { return w / r > h ? { w: h * r, h } : { w, h: w / r }; }
 
-// items: Kategorie -> Teil. Ergebnis: Boxen in einem Feld mit Breite 1 und Höhe H
-function layout(items, H) {
-  const size = (c, w, h) => fit(ratio.get(items[c].id + ':' + (items[c].updated || 0)) || FALLBACK[c], w, h);
-  const out = [], tops = TOPS.filter((c) => items[c]);
-  let y = 0, halfW = 0;
-  const put = (cat, cx, top, s, z) => { out.push({ cat, x: cx - s.w / 2, y: top, w: s.w, h: s.h, z }); halfW = Math.max(halfW, Math.abs(cx) + s.w / 2); };
-  if (items.muetze) { const s = size('muetze', 0.44, 0.36); put('muetze', 0, y, s, 6); y += s.h + 0.02; }
-  if (tops.length) {
-    const n = tops.length, step = n === 1 ? 0 : n === 2 ? 0.56 : 0.5;
-    const ss = tops.map((c) => size(c, 1.12, 1));
-    tops.forEach((c, i) => put(c, (i - (n - 1) / 2) * step, y, ss[i], 3 + i));
-    y += Math.max(...ss.map((s) => s.h)) - (items.hose ? 0.09 : -0.03);
+function dress(items) {
+  const boxes = [], doll = { legs: true, feet: true, arms: { '-1': null, 1: null } };
+  const put = (cat, x, y, w, h, z) => boxes.push({ cat, x: x / 400, y: y / 400, w: w / 400, h: h / 400, z });
+  const form = (c) => Object.assign({ r: FALLBACK[c] }, shapes.get(shapeKey(items[c])));
+  if (items.hose) {
+    const s = form('hose');
+    if (s.waist) {
+      const w = 95 / s.waist; let h = w / s.r;
+      if (h > 175) { h *= clamp(250 / h, 0.8, 1.25); doll.legs = false; } else h = Math.max(h, 95);
+      put('hose', 200 - s.cx * w, 203, w, h, 1);
+    } else { const q = fit(s.r, 190, 246); put('hose', 200 - q.w / 2, 206, q.w, q.h, 1); doll.legs = q.h < 200; }
   }
-  const hoseY = y;
-  if (items.hose) { const s = size('hose', 0.66, 1.32); put('hose', 0, y, s, 1); y += s.h - (items.schuhe ? 0.05 : 0); }
-  if (items.schuhe) { const s = size('schuhe', 0.62, 0.5); put('schuhe', 0, y, s, 2); y += s.h; }
-  if (items.accessoire) {
-    const s = size('accessoire', 0.34, 0.42), legs = out.find((o) => o.cat === 'hose');
-    put('accessoire', legs || tops.length ? Math.max(legs ? legs.w / 2 : 0, 0.3) + 0.26 : 0, hoseY + (items.hose ? 0.3 : 0), s, 7);
-    y = Math.max(y, hoseY + (items.hose ? 0.3 : 0) + s.h);
+  if (items.schuhe) { const q = fit(form('schuhe').r, 128, 76); put('schuhe', 200 - q.w / 2, 486 - q.h, q.w, q.h, 2); doll.feet = false; }
+  TOPS.forEach((c, i) => {
+    if (!items[c]) return;
+    const s = form(c);
+    doll.arms = { '-1': null, 1: null }; // die äußerste Schicht bestimmt die Arme
+    if (!s.torso) { const q = fit(s.r, 184, 190); put(c, 200 - q.w / 2, 92, q.w, q.h, 3 + i); return; }
+    const w = Math.min(WEITE[c] / s.torso, 350); let h = w / s.r;
+    const len = (s.hem - s.sh) * h; h *= clamp(clamp(len, 138, 186) / len, 0.78, 1.28);
+    const x = 200 - s.cx * w, y = 100 - s.sh * h;
+    put(c, x, y, w, h, 3 + i);
+    for (const side of [-1, 1]) {
+      const t = s.tips[side];
+      doll.arms[side] = t ? { x: x + t.x * w, y: y + t.y * h, long: t.long } : c === 'tshirt' ? null : 'weg';
+    }
+  });
+  // Unter einer weiteren Schicht sieht man vom Teil darunter keine Ärmel mehr
+  const oben = TOPS.filter((c) => items[c]);
+  for (const b of boxes) {
+    const i = oben.indexOf(b.cat);
+    if (i >= 0 && oben.slice(i + 1).some((c) => form(c).torso)) b.clip = [clamp((0.375 - b.x) / b.w, 0, 0.5), clamp((b.x + b.w - 0.625) / b.w, 0, 0.5)];
   }
-  if (!out.length) return out;
-  const f = Math.min(H / y, 0.5 / halfW), off = (H - y * f) / 2;
-  return out.map((o) => ({ cat: o.cat, z: o.z, x: 0.5 + o.x * f, y: off + o.y * f, w: o.w * f, h: o.h * f }));
+  if (items.muetze) { const q = fit(form('muetze').r, 74, 62); put('muetze', 200 - q.w / 2, 52 - q.h, q.w, q.h, 7); }
+  if (items.accessoire) { const q = fit(form('accessoire').r, 72, 92); put('accessoire', 330 - q.w / 2, 335 - q.h / 2, q.w, q.h, 8); }
+  return { boxes, doll };
+}
+
+// Matte schwarze Schaufensterpuppe. Beine und Füße fallen weg, wenn Kleidung sie verdeckt.
+function dollSvg(doll) {
+  const arm = (side) => {
+    const a = doll.arms[side], sx = 200 + side * 51, sy = 116;
+    if (a === 'weg') return '';
+    let pts, hand;
+    if (!a) { pts = [[sx, sy], [200 + side * 70, 182], [200 + side * 78, 240]]; }
+    else {
+      const l = Math.hypot(a.x - sx, a.y - sy) || 1, dx = (a.x - sx) / l, dy = (a.y - sy) / l;
+      if (a.long) pts = [[a.x - dx * 16, a.y - dy * 16], [a.x - dx * 2, a.y - dy * 2]];
+      else {
+        const dir = (k) => { const vx = dx, vy = dy + k, m = Math.hypot(vx, vy); return [vx / m, vy / m]; };
+        const u = dir(1.1), v = dir(3), e = [a.x + u[0] * 34, a.y + u[1] * 34];
+        pts = [[sx, sy], [a.x - dx * 8, a.y - dy * 8], e, [e[0] + v[0] * 62, e[1] + v[1] * 62]];
+      }
+    }
+    const n = pts.length, end = pts[n - 1], pre = pts[n - 2], m = Math.hypot(end[0] - pre[0], end[1] - pre[1]) || 1;
+    const hx = (end[0] - pre[0]) / m, hy = (end[1] - pre[1]) / m, deg = Math.atan2(hy, hx) * 180 / Math.PI - 90;
+    hand = '<g transform="translate(' + (end[0] + hx * 11).toFixed(1) + ' ' + (end[1] + hy * 11).toFixed(1) + ') rotate(' + deg.toFixed(1) + ')"><path d="M-7 -9C-9 0 -8 10 -4 17C-2 20 3 20 5 16C8 9 8 0 7 -9Z" fill="url(#pk)"/></g>';
+    const P = pts.map((q) => q.map((v) => v.toFixed(1)).join(' ')).join('L');
+    return '<g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M' + P + '" stroke="#1c201e" stroke-width="21"/><path d="M' + P + '" stroke="#2b302d" stroke-width="14"/><path d="M' + P + '" stroke="#3a413d" stroke-width="5" opacity=".8"/></g>' + hand;
+  };
+  const leg = '<path d="M159 206C156 222 151 238 152 260C154 304 164 330 166 354C163 384 173 420 176 450H194C197 414 200 384 197 354C199 322 200 296 200 266V206Z" fill="url(#pl)"/><path d="M176 268C180 300 184 326 183 350C184 384 187 414 186 444" fill="none" stroke="#454d48" stroke-width="5" stroke-linecap="round" opacity=".45"/>';
+  const foot = '<path d="M176 446H194C194 456 198 466 197 475C196 484 171 484 169 475C168 466 176 458 176 446Z" fill="url(#pk)"/>';
+  const both = (x) => x + '<g transform="matrix(-1 0 0 1 400 0)">' + x + '</g>';
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" width="800" height="1000"><defs>' +
+    '<linearGradient id="pk"><stop offset="0" stop-color="#181b19"/><stop offset=".38" stop-color="#3e4541"/><stop offset=".62" stop-color="#2a2f2c"/><stop offset="1" stop-color="#131614"/></linearGradient>' +
+    '<linearGradient id="pl"><stop offset="0" stop-color="#181b19"/><stop offset=".45" stop-color="#363c39"/><stop offset="1" stop-color="#151816"/></linearGradient></defs>' +
+    '<ellipse cx="200" cy="482" rx="86" ry="10" fill="#0d1610" opacity=".34"/>' +
+    (doll.legs ? both(leg) : '') + (doll.feet ? both(foot) : '') + arm(-1) + arm(1) +
+    '<path d="M188 70V90C187 99 166 101 151 106C141 110 139 124 143 140C146 160 156 180 158 202C158 214 155 226 154 240Q178 252 200 276Q222 252 246 240C245 226 242 214 242 202C244 180 254 160 257 140C261 124 259 110 249 106C234 101 213 99 212 90V70Z" fill="url(#pk)"/>' +
+    '<path d="M188 78C194 88 206 88 212 78V88C206 95 194 95 188 88Z" fill="#0e110f" opacity=".6"/>' +
+    '<path d="M200 12C185 12 175 25 175 45C175 64 188 84 200 84C212 84 225 64 225 45C225 25 215 12 200 12Z" fill="url(#pk)"/>' +
+    '<path d="M187 26C183 32 181 40 182 50" fill="none" stroke="#6a746e" stroke-width="4" stroke-linecap="round" opacity=".5"/></svg>';
 }
 
 /* ---------- Outfit-Ansicht: Bühne ---------- */
 const FIG_H = 1.25; // Feld der Figur ist 4:5
+let dollNow = '', peekTimer = 0;
+// Wer eine verdeckte Schicht wählt, sieht kurz durch die Schichten darüber
+function peek(cat) {
+  state.peek = TOPS.includes(cat) ? cat : null;
+  clearTimeout(peekTimer);
+  if (state.peek) peekTimer = setTimeout(() => { state.peek = null; if (state.view === 'outfit' && state.items.length) renderStage(); }, 3500);
+}
 const pieces = new Map(); // Kategorie -> Element auf der Bühne
 
 function renderOutfit() {
@@ -219,12 +327,16 @@ function renderOutfit() {
   if (!itemsOf(state.cat).length) state.cat = (CATS.find((c) => currentItem(c.id)) || CATS.find((c) => itemsOf(c.id).length)).id;
   renderStage();
   renderTray();
+  if (!state.cutTip && ['hose', ...TOPS].some((c) => { const it = currentItem(c); return it && !it.cutout; })) {
+    state.cutTip = true; note('Tipp: Ohne Hintergrund passt es der Puppe richtig');
+  }
 }
 
 function renderStage() {
   const fig = $('#figure'), items = {};
   for (const c of CATS) { const it = currentItem(c.id); if (it) items[c.id] = it; }
-  const boxes = layout(items, FIG_H);
+  const { boxes, doll } = dress(items), svg = dollSvg(doll);
+  if (svg !== dollNow) { $('#doll').innerHTML = svg; dollNow = svg; }
   for (const [cat, p] of pieces) if (!items[cat]) { p.remove(); pieces.delete(cat); }
   for (const b of boxes) {
     const item = items[b.cat];
@@ -237,17 +349,18 @@ function renderStage() {
     }
     p.style.cssText = 'left:' + b.x * 100 + '%;top:' + (b.y / FIG_H) * 100 + '%;width:' + b.w * 100 + '%;height:' + (b.h / FIG_H) * 100 + '%;z-index:' + b.z;
     p.classList.toggle('is-photo', !item.cutout);
-    p.classList.toggle('is-sel', state.cat === b.cat);
+    p.firstChild.style.clipPath = b.clip && state.peek !== b.cat ? 'inset(-10% ' + b.clip[1] * 100 + '% -10% ' + b.clip[0] * 100 + '%)' : '';
+    p.classList.toggle('is-through', !!state.peek && !!items[state.peek] && TOPS.indexOf(b.cat) > TOPS.indexOf(state.peek));
     p.setAttribute('aria-label', catById(b.cat).one + ': ' + itemLabel(item) + '. Wischen oder Pfeiltasten zum Wechseln');
     const img = p.firstChild, src = imgUrl(item);
     if (img.getAttribute('src') !== src) img.src = src;
-    needRatio(item);
+    if (!shapes.has(shapeKey(item))) shapeOf(item).then(() => { if (state.view === 'outfit' && currentItem(b.cat) === item) renderStage(); });
   }
   // ✕ oben rechts am gewählten Teil
   const b = boxes.find((x) => x.cat === state.cat), off = $('#takeOff');
   off.hidden = !b;
   if (b) {
-    off.style.left = Math.min(b.x + b.w, 1) * 100 + '%'; off.style.top = Math.max(b.y / FIG_H, 0.03) * 100 + '%';
+    off.style.left = Math.min(b.x + b.w, 1) * 100 + '%'; off.style.top = Math.max((b.y + (b.cat === 'hose' ? b.h * 0.45 : 0)) / FIG_H, 0.03) * 100 + '%';
     off.setAttribute('aria-label', catById(b.cat).one + ' aus dem Outfit nehmen');
   }
   $('#stageEmpty').hidden = boxes.length > 0;
@@ -255,19 +368,6 @@ function renderStage() {
   const ids = Object.values(items), today = iso();
   $('#wearBtn').classList.toggle('is-on', ids.length > 0 && ids.every((i) => (i.worn || []).includes(today)));
   $('#wearText').textContent = $('#wearBtn').classList.contains('is-on') ? 'Heute an' : 'Anziehen';
-}
-
-// Seitenverhältnis einmal messen, danach die Bühne neu anordnen
-const ratioJobs = new Set();
-function needRatio(item) {
-  const key = item.id + ':' + (item.updated || 0);
-  if (ratio.has(key) || ratioJobs.has(key)) return null;
-  ratioJobs.add(key);
-  const img = new Image(); img.src = imgUrl(item);
-  return img.decode().then(() => {
-    ratio.set(key, img.naturalWidth / img.naturalHeight || 1);
-    if (state.view === 'outfit') renderStage();
-  }).catch(() => ratio.set(key, FALLBACK[item.cat]));
 }
 
 let noteTimer = 0;
@@ -289,7 +389,7 @@ async function step(cat, dir, fromX) {
   const i = list.indexOf(now);
   const next = list[((i < 0 ? 0 : i + dir) + list.length) % list.length];
   localStorage.setItem('kannWischen', '1'); note('');
-  state.cat = cat; state.pick[cat] = next.id; savePick();
+  state.cat = cat; state.pick[cat] = next.id; savePick(); if (state.peek) peek(cat);
   const pre = new Image(); pre.src = imgUrl(next);
   const ready = pre.decode().catch(() => {});
   if (p && !ruhig.matches) {
@@ -350,7 +450,7 @@ function renderTray() {
     const b = el('button', 'chip' + (state.cat === c.id ? ' is-on' : '') + (on ? '' : ' is-out'), c.name);
     b.type = 'button'; b.setAttribute('aria-pressed', state.cat === c.id);
     if (state.lock[c.id] && on) b.insertAdjacentHTML('beforeend', ICON_LOCK);
-    b.addEventListener('click', () => selectCat(c.id));
+    b.addEventListener('click', () => { peek(c.id); selectCat(c.id); });
     cats.appendChild(b);
   }
   cats.scrollLeft = keep;
@@ -382,7 +482,7 @@ function renderTray() {
     const img = el('img'); img.src = imgUrl(item); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
     b.appendChild(img);
     if (item.wash) b.appendChild(el('small', '', 'Wäsche'));
-    b.addEventListener('click', () => { state.rowsOn[cat] = true; state.pick[cat] = item.id; savePick(); note(''); renderOutfit(); });
+    b.addEventListener('click', () => { state.rowsOn[cat] = true; state.pick[cat] = item.id; savePick(); note(''); peek(cat); renderOutfit(); });
     box.appendChild(b);
   }
   tool(ICON_PLUS, list.length ? 'Neu' : catById(cat).one + ' hinzufügen', false, () => openItemSheet(null, cat));
@@ -499,7 +599,7 @@ function suggest() {
     if (score > bestScore) { bestScore = score; best = pick; }
   }
   if (!best || !cats.length) { toast('Für einen Vorschlag brauchst du mehr Teile, die sauber und nicht festgehalten sind.'); return; }
-  rememberOutfit();
+  rememberOutfit(); state.peek = null;
   for (const c of CATS) if (itemsOf(c.id).length) state.rowsOn[c.id] = !!best[c.id];
   Object.assign(state.pick, best); savePick();
   renderOutfit();
@@ -1210,22 +1310,27 @@ async function composeOutfit(pick, opts) {
     ctx.globalAlpha = 1;
   } catch (e) { ctx.globalAlpha = 1; }
 
-  const items = {}, imgs = {};
+  const items = {}, imgs = {}; let puppe = null;
   for (const c of CATS) { const it = itemById(pick[c.id]); if (it) items[c.id] = it; }
   try {
     for (const c of Object.keys(items)) {
       imgs[c] = await loadImage(items[c].blob);
-      ratio.set(items[c].id + ':' + (items[c].updated || 0), imgs[c].naturalWidth / imgs[c].naturalHeight);
+      await shapeOf(items[c]);
     }
-    const name = opts && opts.name, pad = 56 * s, foot = name ? 96 * s : 0, bw = W - 2 * pad, bh = H - 2 * pad - foot;
-    for (const b of layout(items, bh / bw).sort((p, q) => p.z - q.z)) {
-      const x = pad + b.x * bw, y = pad + b.y * bw, w = b.w * bw, h = b.h * bw;
+    const { boxes, doll } = dress(items);
+    puppe = await loadImage(new Blob([dollSvg(doll)], { type: 'image/svg+xml' }));
+    const name = opts && opts.name, pad = 34 * s, foot = name ? 78 * s : 0;
+    const bw = Math.min(W - 2 * pad, (H - 2 * pad - foot) / FIG_H), x0 = (W - bw) / 2, y0 = pad;
+    ctx.drawImage(puppe, x0, y0, bw, bw * FIG_H);
+    for (const b of boxes.sort((p, q) => p.z - q.z)) {
+      const x = x0 + b.x * bw, y = y0 + b.y * bw, w = b.w * bw, h = b.h * bw;
       ctx.save();
       ctx.shadowColor = 'rgba(8,18,12,0.45)'; ctx.shadowBlur = 34 * s; ctx.shadowOffsetY = 14 * s;
       if (!items[b.cat].cutout) {
         roundRect(ctx, x, y, w, h, 30 * s); ctx.fillStyle = '#2b3a31'; ctx.fill();
         ctx.shadowColor = 'transparent'; ctx.clip();
       }
+      if (b.clip) { ctx.beginPath(); ctx.rect(x + b.clip[0] * w, y - h, w * (1 - b.clip[0] - b.clip[1]), h * 3); ctx.clip(); }
       ctx.drawImage(imgs[b.cat], x, y, w, h);
       ctx.restore();
     }
@@ -1234,9 +1339,9 @@ async function composeOutfit(pick, opts) {
       let px = 54 * s;
       const font = () => { ctx.font = '700 ' + Math.round(px) + 'px Archivo, sans-serif'; };
       font(); while (ctx.measureText(name).width > W - 2 * pad && px > 20 * s) { px -= 2 * s; font(); }
-      ctx.fillText(name, W / 2, H - 56 * s);
+      ctx.fillText(name, W / 2, H - 40 * s);
     }
-  } finally { Object.values(imgs).forEach(freeImage); }
+  } finally { Object.values(imgs).forEach(freeImage); freeImage(puppe); }
   return canvas;
 }
 

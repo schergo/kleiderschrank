@@ -3,7 +3,7 @@
 Digitaler Kleiderschrank als Web-App (PWA) fürs Handy.
 
 - Fotos von Kleidungsstücken hochladen, auch mehrere auf einmal (T-Shirt, Pullover, Jacke, Hose, Schuhe, Mütze, Accessoire)
-- Outfit groß wie angezogen sehen und direkt auf den Teilen wischen, um sie zu wechseln
+- Eine schwarze Schaufensterpuppe trägt das Outfit; direkt auf den Teilen wischen, um sie zu wechseln
 - Vorschläge nach Farbe, Wetter und danach, was lange nicht getragen wurde; einzelne Teile lassen sich festhalten
 - Eintragen, was heute angezogen wurde; Teile in die Wäsche geben
 - Outfits speichern, für die Woche planen und als Bild teilen

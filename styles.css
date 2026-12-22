@@ -104,16 +104,19 @@ main { flex: 1; min-height: 0; position: relative; }
 .stage-leaf { position: absolute; width: 58cqmin; height: auto; opacity: .75; pointer-events: none; }
 .stage-leaf.a { right: -12cqmin; top: -10cqmin; }
 .stage-leaf.b { left: -13cqmin; bottom: -11cqmin; }
-.figure { position: relative; height: min(100cqh - 66px, 125cqw - 40px); aspect-ratio: 4 / 5; margin-bottom: 28px; }
+.figure { position: relative; height: min(100cqh - 40px, 140cqw); aspect-ratio: 4 / 5; margin-bottom: 14px; }
 .piece {
   position: absolute; display: grid; place-items: center; touch-action: none; border-radius: 16px; cursor: grab;
-  transition: left .25s, top .25s, width .25s, height .25s;
+  transition: left .25s, top .25s, width .25s, height .25s, opacity .2s;
 }
 .piece:active { cursor: grabbing; transition: none; }
-.piece img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; -webkit-user-drag: none; filter: drop-shadow(0 7px 9px rgba(8, 18, 12, .42)); }
+.piece img { width: 100%; height: 100%; object-fit: fill; display: block; pointer-events: none; -webkit-user-drag: none; filter: drop-shadow(0 3px 5px rgba(8, 18, 12, .45)); }
+.piece.is-through { opacity: .16; pointer-events: none; }
+.doll { position: absolute; inset: 0; pointer-events: none; }
+.doll svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .piece.is-photo { overflow: hidden; background: #2b3a31; box-shadow: 0 7px 16px rgba(8, 18, 12, .42); }
 .piece.is-photo img { filter: none; object-fit: cover; }
-.stage-empty { position: absolute; margin: 0; font-weight: 600; }
+.stage-empty { position: absolute; bottom: 14px; margin: 0; font-weight: 600; }
 .undo { position: absolute; left: 10px; top: 10px; z-index: 9; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 13px 0 10px; border-radius: 999px; font-size: 14px; font-weight: 600; background: rgba(14, 24, 18, .72); }
 .note { position: absolute; bottom: 9px; z-index: 9; margin: 0; max-width: calc(100% - 24px); padding: 6px 13px; border-radius: 999px; font-size: 13.5px; font-weight: 550; text-align: center; background: rgba(14, 24, 18, .78); pointer-events: none; }
 
