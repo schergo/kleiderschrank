@@ -88,6 +88,7 @@ const state = {
   filter: 'alle',
   sort: localStorage.getItem('sort') || 'art',
   search: '',
+  sel: null,                    // Schrank: Set mit ausgewählten Teilen, sonst null
   pick: readLS('pick', {}),     // Kategorie -> Teil-ID
   rowsOn: readLS('rowsOn', { jacke: false, pullover: true, tshirt: true, hose: true, schuhe: true }),
   lock: {},                     // Kategorie -> beim Vorschlag festhalten
@@ -153,6 +154,7 @@ function toast(text) {
 /* ---------- Ansichten wechseln ---------- */
 const TITLES = { outfit: 'Outfit', closet: 'Schrank', saved: 'Outfits' };
 function showView(view) {
+  state.sel = null;
   state.view = view;
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('is-active', v.id === 'view-' + view));
   document.querySelectorAll('.tab[data-view]').forEach((t) => {
@@ -164,6 +166,7 @@ function showView(view) {
 }
 function render() {
   $('#weatherBtn').hidden = state.view !== 'outfit' || !state.items.length;
+  $('#selectBtn').hidden = state.view !== 'closet' || !state.items.length;
   $('#backupDot').hidden = !backupDue();
   renderWeather();
   if (state.view === 'outfit') renderOutfit();
@@ -240,6 +243,13 @@ function renderStage() {
     if (img.getAttribute('src') !== src) img.src = src;
     needRatio(item);
   }
+  // ✕ oben rechts am gewählten Teil
+  const b = boxes.find((x) => x.cat === state.cat), off = $('#takeOff');
+  off.hidden = !b;
+  if (b) {
+    off.style.left = Math.min(b.x + b.w, 1) * 100 + '%'; off.style.top = Math.max(b.y / FIG_H, 0.03) * 100 + '%';
+    off.setAttribute('aria-label', catById(b.cat).one + ' aus dem Outfit nehmen');
+  }
   $('#stageEmpty').hidden = boxes.length > 0;
   $('#undoBtn').hidden = !state.back.length;
   const ids = Object.values(items), today = iso();
@@ -272,6 +282,7 @@ async function step(cat, dir, fromX) {
   if (!now) return;
   if (list.length < 2 && list[0] === now) {
     if (p) p.style.transform = '';
+    renderStage();
     note('Du hast erst ' + (itemsOf(cat).length > 1 ? 'ein sauberes Teil' : 'ein Teil') + ' in „' + catById(cat).name + '“.');
     return;
   }
@@ -302,6 +313,7 @@ function addSwipe(p, cat) {
   p.addEventListener('pointermove', (e) => {
     if (!on) return;
     dx = e.clientX - x0;
+    if (Math.abs(dx) > 6) $('#takeOff').hidden = true;
     if (Math.abs(dx) > 6) p.style.transform = 'translateX(' + dx + 'px) rotate(' + dx / 40 + 'deg)';
   });
   const end = (e) => {
@@ -309,7 +321,7 @@ function addSwipe(p, cat) {
     on = false;
     const quick = Math.abs(dx) > 18 && Math.abs(dx) / Math.max(1, e.timeStamp - t0) > 0.35;
     if (e.type === 'pointerup' && (Math.abs(dx) > 48 || quick)) { step(cat, dx < 0 ? 1 : -1, dx); return; }
-    p.style.transform = '';
+    p.style.transform = ''; renderStage();
     if (e.type === 'pointerup' && Math.abs(dx) <= 8) selectCat(cat);
   };
   p.addEventListener('pointerup', end);
@@ -319,6 +331,12 @@ function addSwipe(p, cat) {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectCat(cat); }
   });
 }
+
+function takeOff(cat) { // nur aus dem Outfit, das Teil bleibt im Schrank
+  rememberOutfit();
+  state.rowsOn[cat] = false; state.lock[cat] = false; savePick(); renderOutfit();
+}
+$('#takeOff').addEventListener('click', () => takeOff(state.cat));
 
 function selectCat(cat) { state.cat = cat; renderStage(); renderTray(); }
 
@@ -349,7 +367,7 @@ function renderTray() {
   };
   const list = itemsOf(cat);
   if (list.length) {
-    tool(ICON_NONE, 'Ohne', !now, () => { state.rowsOn[cat] = false; state.lock[cat] = false; savePick(); renderOutfit(); });
+    tool(ICON_NONE, 'Ohne', !now, () => { if (now) takeOff(cat); });
     tool(ICON_LOCK, 'Festhalten', !!(now && state.lock[cat]), () => {
       if (!now) { toast('Wähl zuerst ein Teil aus.'); return; }
       state.lock[cat] = !state.lock[cat];
@@ -583,7 +601,8 @@ function renderCloset() {
   filter.scrollLeft = keep;
   $('#closetTools').hidden = !state.items.length;
   $('#closetSort').value = state.sort;
-  $('#washDone').hidden = state.filter !== 'wash';
+  $('#washDone').hidden = state.filter !== 'wash' || !!state.sel;
+  renderSelBar();
 
   const q = state.search.trim().toLowerCase();
   const old = (i) => { const d = lastWorn(i); return d === null ? 1e6 : d; };
@@ -615,10 +634,44 @@ function renderCloset() {
     const d = lastWorn(item);
     info.appendChild(el('small', '', d === null ? 'Noch nicht getragen' : 'Getragen: ' + vorTagen(d)));
     t.appendChild(info);
-    t.addEventListener('click', () => openItemSheet(item));
+    if (state.sel) mark(t, item);
+    t.addEventListener('click', () => {
+      if (!state.sel) { openItemSheet(item); return; }
+      if (!state.sel.delete(item.id)) state.sel.add(item.id);
+      mark(t, item); renderSelBar();
+    });
     grid.appendChild(t);
   }
 }
+// Mehrere Teile auswählen, um sie zu löschen oder in die Wäsche zu geben
+function mark(tile, item) { const on = state.sel.has(item.id); tile.classList.toggle('is-sel', on); tile.setAttribute('aria-pressed', on); }
+function renderSelBar() {
+  const n = state.sel ? state.sel.size : 0;
+  $('#view-closet').classList.toggle('is-selecting', !!state.sel);
+  $('#selectBtn').textContent = state.sel ? 'Fertig' : 'Auswählen';
+  $('#selBar').hidden = !state.sel;
+  $('#selDelete').textContent = n ? n + ' löschen' : 'Löschen';
+  $('#selDelete').disabled = $('#selWash').disabled = !n;
+}
+$('#selectBtn').addEventListener('click', () => {
+  state.sel = state.sel ? null : new Set(); renderCloset();
+  if (state.sel) toast('Tippe die Teile an, die du auswählen willst.');
+});
+$('#selDelete').addEventListener('click', () => {
+  const ids = [...state.sel], n = ids.length;
+  confirmAction(n === 1 ? '1 Teil wirklich löschen?' : n + ' Teile wirklich löschen?', async () => {
+    for (const id of ids) { await DB.del('items', id); forgetUrl(id); }
+    state.items = state.items.filter((i) => !ids.includes(i.id));
+    state.sel = null; render();
+    toast(n === 1 ? '1 Teil gelöscht' : n + ' Teile gelöscht');
+  });
+});
+$('#selWash').addEventListener('click', async () => {
+  const list = state.items.filter((i) => state.sel.has(i.id));
+  for (const it of list) { it.wash = true; await DB.put('items', it); }
+  state.sel = null; render();
+  toast(list.length === 1 ? '1 Teil ist in der Wäsche' : list.length + ' Teile sind in der Wäsche');
+});
 $('#closetSearch').addEventListener('input', (e) => { state.search = e.target.value; renderCloset(); });
 $('#closetSort').addEventListener('change', (e) => { state.sort = e.target.value; localStorage.setItem('sort', state.sort); renderCloset(); });
 $('#washDone').addEventListener('click', async () => {

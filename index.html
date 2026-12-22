@@ -13,7 +13,7 @@
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
   <div class="bg" aria-hidden="true"><img class="plant tl" src="bg/tl.svg" alt=""><img class="plant tr" src="bg/tr.svg" alt=""><img class="plant bl" src="bg/bl.svg" alt=""><img class="plant br" src="bg/br.svg" alt=""></div>
@@ -21,6 +21,7 @@
   <header class="top">
     <h1 id="title">Outfit</h1>
     <button type="button" class="weather" id="weatherBtn" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 9.5a4.3 4.3 0 0 1 0 8.5z"/></svg><span id="weatherText">Wetter</span></button>
+    <button type="button" class="weather" id="selectBtn" hidden>Auswählen</button>
   </header>
 
   <main>
@@ -29,7 +30,7 @@
       <div class="work" id="outfitWork" hidden>
         <div class="stage" id="stage">
           <img class="stage-leaf a" src="bg/tr.svg" alt="" aria-hidden="true"><img class="stage-leaf b" src="bg/bl.svg" alt="" aria-hidden="true">
-          <div class="figure" id="figure"></div>
+          <div class="figure" id="figure"><button type="button" class="take-off" id="takeOff" hidden>✕</button></div>
           <p class="stage-empty" id="stageEmpty" hidden>Wähl unten etwas aus.</p>
           <button type="button" class="undo" id="undoBtn" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7 4.5 11.5 9 16"/><path d="M5 11.5h9a5 5 0 0 1 0 10h-2"/></svg>Zurück</button>
           <p class="note" id="note" aria-live="polite" hidden></p>
@@ -67,6 +68,10 @@
         <div class="empty-ico"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></div>
         <p id="closetEmptyText">Hier ist noch nichts.</p>
         <button class="btn primary" data-action="add">Teil hinzufügen</button>
+      </div>
+      <div class="sel-bar" id="selBar" hidden>
+        <button type="button" class="btn danger" id="selDelete">Löschen</button>
+        <button type="button" class="btn ghost" id="selWash">In die Wäsche</button>
       </div>
     </section>
 
@@ -274,6 +279,6 @@
 
   <div class="toast" id="toast" hidden></div>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>
